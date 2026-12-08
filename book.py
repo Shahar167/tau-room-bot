@@ -129,9 +129,12 @@ def goto(page, url):
 def owner_name(page, rid, target):
     """Full name as the scheduler shows it (from the Owner field of a new-reservation form)."""
     goto(page, form_url(rid, target, 8, 9))
-    page.wait_for_timeout(1500)
-    m = re.search(r"Owner\s*\n\s*(.+)", body_text(page))
-    return m.group(1).strip() if m else None
+    for _ in range(30):  # the form fills in by script; wait up to ~15s
+        page.wait_for_timeout(500)
+        m = re.search(r"Owner\s*\n+\s*([^\n]+)", body_text(page))
+        if m and m.group(1).strip() and "Begin" not in m.group(1):
+            return m.group(1).strip()
+    return None
 
 
 def my_reservations_by_day(page, target, name):
