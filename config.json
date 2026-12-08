@@ -1,0 +1,10 @@
+{
+  "_comment": "Weekly slots. weekday: 0=Sunday ... 4=Thursday. Hours are Israel time, whole hours, max 3 hours per block. The first two bookings that succeed in a week are kept (library limit: 2 per week).",
+  "group_size": 4,
+  "end_date": "2027-01-31",
+  "slots": [
+    {"weekday": 1, "start": 11, "end": 14, "note": "Monday (backup)"},
+    {"weekday": 2, "start": 11, "end": 14, "note": "Tuesday"},
+    {"weekday": 3, "start": 12, "end": 14, "note": "Wednesday"}
+  ]
+}
