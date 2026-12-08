@@ -1,0 +1,59 @@
+name: Book library study room
+
+on:
+  schedule:
+    # Every hour at :25 UTC, Sunday-Thursday. The script itself decides if a booking is due
+    # (today's first opening is within ~75 minutes); otherwise the run ends in seconds.
+    - cron: "25 5-17 * * 0-4"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Test only: log in and check, never book (1 = yes)"
+        default: "1"
+      force_weekday:
+        description: "Pretend today is this weekday (0=Sunday ... 4=Thursday). Empty = real day"
+        default: ""
+
+concurrency:
+  group: booking
+  cancel-in-progress: false
+
+jobs:
+  book:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      TZ: Asia/Jerusalem
+      TAU_EMAIL: ${{ secrets.TAU_EMAIL }}
+      TAU_PASSWORD: ${{ secrets.TAU_PASSWORD }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      DRY_RUN: ${{ github.event.inputs.dry_run }}
+      FORCE_WEEKDAY: ${{ github.event.inputs.force_weekday }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Is a booking due now?
+        id: check
+        run: python book.py --check
+
+      - name: Install browser
+        if: steps.check.outputs.due == 'true'
+        run: |
+          pip install playwright==1.48.0
+          python -m playwright install --with-deps chromium
+
+      - name: Book
+        if: steps.check.outputs.due == 'true'
+        run: python book.py
+
+      - name: Save screenshot on error
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: error-screenshot
+          path: error.png
+          if-no-files-found: ignore
