@@ -300,6 +300,12 @@ def main():
                     notify(f"ℹ️ כבר יש לך 2 הזמנות בשבוע של {day_txt} (המגבלה של הספרייה), דילגתי.")
                     return 0
 
+            # 0) "all good" notice ~15 minutes before the slot opens
+            if not dry:
+                wait_until(opens[0] - dt.timedelta(minutes=15), "ready notice")
+                goto(page, f"{BASE}/schedule.php")  # re-checks the login, logs in again if needed
+            notify("הכל תקין המלך, תכף אני אנסה לשמור לך חדר בספריה שתוכל ללמוד בפנאן")
+
             # 1) first hour, the second it opens
             ref, room = None, None
             for rid, rname in rooms:
