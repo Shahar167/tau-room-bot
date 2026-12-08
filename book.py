@@ -103,10 +103,15 @@ def login(page):
     user_box.first.fill(email)
     page.locator("input[type=password]").first.fill(password)
     page.get_by_role("button", name=re.compile("Log In", re.I)).first.click()
-    page.wait_for_load_state("domcontentloaded")
-    page.wait_for_timeout(2000)
+    for _ in range(30):  # wait up to ~15s for the redirect after login
+        page.wait_for_timeout(500)
+        if "index.php" not in page.url and page.locator("input[type=password]").count() == 0:
+            break
     if on_login_page(page):
-        raise RuntimeError("login failed (still on the login page) - check TAU_EMAIL / TAU_PASSWORD")
+        lines = [l.strip() for l in body_text(page).splitlines() if l.strip()]
+        msg = [l for l in lines if re.search(r"incorrect|invalid|wrong|error|not|locked|fail", l, re.I)]
+        raise RuntimeError("login failed - check TAU_EMAIL / TAU_PASSWORD. Site says: "
+                           + (" | ".join(msg) or " | ".join(lines[:8]))[:300])
     log("logged in")
 
 
