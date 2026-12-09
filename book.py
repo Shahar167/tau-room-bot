@@ -242,6 +242,8 @@ def try_create(page, rid, day, h1, h2, title, open_at, dry):
 
 def try_extend(page, ref, new_end, open_at, dry):
     url = f"{BASE}/reservation/?rn={ref}"
+    if not dry:
+        wait_until(open_at - dt.timedelta(seconds=90), "open edit page")  # fresh session right before
     goto(page, url)
     page.wait_for_timeout(1500)
     end_select = page.locator("select:has(option[value='21:00'])").first
@@ -342,6 +344,7 @@ def main():
 
             # 2) extend hour by hour
             for i, h in enumerate(range(start + 1, end), start=1):
+                ready_notice(page, opens[i], h + 1)
                 res, info = try_extend(page, ref, h + 1, opens[i], dry)
                 if res == "ok":
                     booked_end = h + 1
@@ -363,6 +366,15 @@ def main():
             browser.close()
 
 
+def ready_notice(page, at, new_end):
+    """'All good' notice ~15 minutes before an extension (re-checks the login first)."""
+    wait_until(at - dt.timedelta(minutes=15), "extend ready notice")
+    goto(page, f"{BASE}/schedule.php")  # logs in again if the session expired
+    if on_login_page(page):
+        raise RuntimeError("could not log in before the extension")
+    notify(f"הכל תקין המלך, עוד רבע שעה אני מאריך לך את החדר עד {new_end}:00")
+
+
 def extend_only():
     """Manual run: extend an existing reservation (EXTEND_REF) to EXTEND_TO:00, the second that hour opens today."""
     ref = os.environ["EXTEND_REF"].strip()
@@ -375,6 +387,7 @@ def extend_only():
         page.set_default_timeout(30000)
         try:
             login(page)
+            ready_notice(page, at, to)
             wait_until(at - dt.timedelta(minutes=2), "extension")
             res, info = try_extend(page, ref, to, at, False)
             if res == "ok":
