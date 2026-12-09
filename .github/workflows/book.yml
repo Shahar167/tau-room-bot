@@ -2,9 +2,9 @@ name: Book library study room
 
 on:
   schedule:
-    # Every hour at :25 UTC, Sunday-Thursday. The script itself decides if a booking is due
+    # Three times an hour (:05, :25, :45 UTC), Sunday-Thursday. The script itself decides if a booking is due
     # (today's first opening is within ~75 minutes); otherwise the run ends in seconds.
-    - cron: "25 5-17 * * 0-4"
+    - cron: "5,25,45 5-17 * * 0-4"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -12,6 +12,12 @@ on:
         default: "1"
       force_weekday:
         description: "Pretend today is this weekday (0=Sunday ... 4=Thursday). Empty = real day"
+        default: ""
+      extend_ref:
+        description: "Only extend this existing reservation (reference number). Empty = normal run"
+        default: ""
+      extend_to:
+        description: "With extend_ref: new end hour, e.g. 14"
         default: ""
 
 concurrency:
@@ -29,6 +35,8 @@ jobs:
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       DRY_RUN: ${{ github.event.inputs.dry_run }}
       FORCE_WEEKDAY: ${{ github.event.inputs.force_weekday }}
+      EXTEND_REF: ${{ github.event.inputs.extend_ref }}
+      EXTEND_TO: ${{ github.event.inputs.extend_to }}
     steps:
       - uses: actions/checkout@v4
 
