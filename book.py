@@ -452,7 +452,7 @@ def check_due():
     elif slot and now.date() + dt.timedelta(days=7) <= dt.date.fromisoformat(cfg["end_date"]):
         first_open = dt.datetime.combine(now.date(), dt.time(int(slot["start"]) + 1, 0), IL)
         delta_min = (first_open - now).total_seconds() / 60
-        due = -10 < delta_min <= 75
+        due = -10 < delta_min <= 170  # GitHub cron is unreliable: start up to ~3h early and wait
     print(f"weekday={wd} slot={slot} due={due}")
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
