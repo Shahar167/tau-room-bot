@@ -89,6 +89,18 @@ def on_login_page(page):
     return "index.php" in page.url or page.locator("input[type=password]").count() > 0
 
 
+def logged_out(page):
+    """True on the login page AND on read-only guest views (an expired session shows
+    reservations/schedule read-only instead of redirecting to the login page)."""
+    if on_login_page(page):
+        return True
+    try:
+        return (page.locator("a[href*='logout']").count() == 0
+                and page.get_by_text("My Account").count() == 0)
+    except Exception:
+        return False
+
+
 def login(page):
     email = os.environ["TAU_EMAIL"]
     password = os.environ["TAU_PASSWORD"]
@@ -118,11 +130,13 @@ def login(page):
 def goto(page, url):
     page.goto(url, wait_until="domcontentloaded")
     page.wait_for_timeout(800)
-    if on_login_page(page):
+    if logged_out(page):
         log("session expired - logging in again")
         login(page)
         page.goto(url, wait_until="domcontentloaded")
         page.wait_for_timeout(800)
+        if logged_out(page):
+            raise RuntimeError("still logged out after logging in again")
 
 
 # ---------------------------------------------------------------- schedule checks
@@ -240,13 +254,25 @@ def try_create(page, rid, day, h1, h2, title, open_at, dry):
         return fk, short(text)
 
 
+def open_edit_page(page, url):
+    """Open a reservation's edit form and return its end-time select (the only one that goes to 21:00)."""
+    for attempt in range(2):
+        goto(page, url)
+        sel = page.locator("select:has(option[value='21:00'])").first
+        try:
+            sel.wait_for(state="visible", timeout=10000)
+            return sel
+        except Exception:
+            log(f"edit form not shown (attempt {attempt + 1}): {short(body_text(page), 200)}")
+            login(page)
+    raise RuntimeError("the reservation edit form did not open (no end-time list)")
+
+
 def try_extend(page, ref, new_end, open_at, dry):
     url = f"{BASE}/reservation/?rn={ref}"
     if not dry:
         wait_until(open_at - dt.timedelta(seconds=90), "open edit page")  # fresh session right before
-    goto(page, url)
-    page.wait_for_timeout(1500)
-    end_select = page.locator("select:has(option[value='21:00'])").first
+    end_select = open_edit_page(page, url)
     wait_until(open_at)
     if dry:
         log(f"DRY_RUN: would extend {ref} to {new_end:02d}:00")
@@ -262,9 +288,7 @@ def try_extend(page, ref, new_end, open_at, dry):
         log(f"extend to {new_end}: {fk}: {short(text)}")
         if fk == "early" and time.time() < deadline:
             time.sleep(5)
-            goto(page, url)
-            page.wait_for_timeout(1000)
-            end_select = page.locator("select:has(option[value='21:00'])").first
+            end_select = open_edit_page(page, url)
             continue
         return fk, short(text)
 
@@ -370,7 +394,7 @@ def ready_notice(page, at, new_end):
     """'All good' notice ~15 minutes before an extension (re-checks the login first)."""
     wait_until(at - dt.timedelta(minutes=15), "extend ready notice")
     goto(page, f"{BASE}/schedule.php")  # logs in again if the session expired
-    if on_login_page(page):
+    if logged_out(page):
         raise RuntimeError("could not log in before the extension")
     notify(f"הכל תקין המלך, עוד רבע שעה אני מאריך לך את החדר עד {new_end}:00")
 
@@ -380,6 +404,9 @@ def extend_only():
     ref = os.environ["EXTEND_REF"].strip()
     to = int(os.environ["EXTEND_TO"])
     at = dt.datetime.combine(dt.datetime.now(IL).date(), dt.time(to, 0, 2), IL)
+    dry = os.environ.get("DRY_RUN") == "1"
+    if dry:
+        at = dt.datetime.now(IL)  # test run: open the edit form now, never click Update
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -389,7 +416,10 @@ def extend_only():
             login(page)
             ready_notice(page, at, to)
             wait_until(at - dt.timedelta(minutes=2), "extension")
-            res, info = try_extend(page, ref, to, at, False)
+            res, info = try_extend(page, ref, to, at, dry)
+            if res == "dry":
+                notify(f"🧪 בדיקה עברה: התחברתי ופתחתי את טופס העריכה של {ref}, ורשימת שעת הסיום נמצאה.")
+                return 0
             if res == "ok":
                 notify(f"✅ הארכתי את ההזמנה {ref} עד {to}:00.")
                 return 0
@@ -397,6 +427,10 @@ def extend_only():
             return 1
         except Exception as e:
             notify(f"❌ הבוט נתקע בהארכה: {e}")
+            try:
+                page.screenshot(path="error.png", full_page=True)
+            except Exception:
+                pass
             return 1
         finally:
             browser.close()
