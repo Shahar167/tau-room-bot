@@ -364,6 +364,7 @@ def main():
                 notify(f"❌ נתפס לפני: אין חדר פנוי ל{day_txt} {start}:00-{start+1}:00.")
                 return 0
             log(f"booked {room} ref {ref}")
+            notify(f"✅ שמרתי {room} ל{day_txt} {start}:00-{start+1}:00 (אסמכתא {ref}). עכשיו אאריך כל שעה עד {end}:00.")
             booked_end = start + 1
 
             # 2) extend hour by hour
