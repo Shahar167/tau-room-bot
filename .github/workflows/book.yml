@@ -27,7 +27,7 @@ concurrency:
 jobs:
   book:
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 350
     env:
       TZ: Asia/Jerusalem
       TAU_EMAIL: ${{ secrets.TAU_EMAIL }}
