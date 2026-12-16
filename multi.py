@@ -8,7 +8,8 @@ signed up on the website (docs/index.html -> Supabase table `members`).
 
 Friends' passwords are encrypted in their browser with the bot's public key (ECDH P-256 +
 HKDF-SHA256 + AES-GCM). The matching private key, and the token that lets the bot read the
-member list, are both derived from the BOT_KEY secret, which only exists in GitHub Secrets.
+member list, are both derived from the BOT_KEY secret if it exists, otherwise from TAU_PASSWORD;
+both live only in GitHub Secrets.
 """
 
 import base64
@@ -51,7 +52,12 @@ def bot_keys():
     """(token, private_key, public_jwk) derived from BOT_KEY, or None if it isn't set."""
     master = os.environ.get("BOT_KEY", "").strip()
     if len(master) < 16:
-        return None
+        # No separate secret: derive the keys from the owner's library password (already a secret).
+        # Changing TAU_PASSWORD later changes the keys, and friends must then sign up again.
+        pw = os.environ.get("TAU_PASSWORD", "")
+        if not pw:
+            return None
+        master = "tau-pw:" + pw
     from cryptography.hazmat.primitives.asymmetric import ec
     m = master.encode()
     token = hmac.new(m, b"tau-room-bot/token", hashlib.sha256).hexdigest()
@@ -90,7 +96,7 @@ def load_members():
     """Friends from the website. Empty list if BOT_KEY is missing or anything fails."""
     keys = bot_keys()
     if not keys:
-        log("BOT_KEY not set - friends are skipped (owner only)")
+        log("no BOT_KEY or TAU_PASSWORD - friends are skipped (owner only)")
         return []
     token, priv, jwk = keys
     try:
