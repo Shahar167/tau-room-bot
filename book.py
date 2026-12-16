@@ -294,6 +294,16 @@ def offset_from_answer(errors, t_answer):
     return off if abs(off) < 300 else 0.0
 
 
+def multipart_fields(body):
+    """[(name, value)] of a multipart/form-data body (text fields only)."""
+    out = []
+    for part in re.split(r"\r?\n?-{2,}[\w-]+(?:--)?\r?\n", body):
+        m = re.match(r'Content-Disposition: form-data; name="([^"]+)"[^\n]*\r?\n(?:[^\n]*\r?\n)*?\r?\n(.*)', part, re.S)
+        if m:
+            out.append((m.group(1), m.group(2).rstrip("\r\n")))
+    return out
+
+
 def unwrap(j):
     """The API wraps the scheduler's answer: {"success": true, "data": {"success": false, "errors": [...]}}."""
     for k in ("data", "response"):
@@ -316,6 +326,10 @@ def classify(errors):
 
 def fast_submit(page, label, open_at, window_s=45):
     """Returns ("ok", ref) / ("taken"|"limit", text), or None to fall back to clicking."""
+    try:  # the page is an app that renders after loading: wait until the button is really there
+        page.locator(f"button:has-text('{label}')").first.wait_for(state="visible", timeout=30000)
+    except Exception:
+        pass
     t_click = open_at.timestamp() - 4             # first (recording) click: ~4 s before the opening
     while time.time() < t_click:
         time.sleep(min(1, max(0.0, t_click - time.time())))
@@ -343,8 +357,10 @@ def fast_submit(page, label, open_at, window_s=45):
         for k, v in body.items():
             if re.search(r"resource|begin|end|start|date|reference|series", k, re.I):
                 log(f"fast path: body {k} = {json.dumps(v)[:120]}")
-    except Exception as e:
-        log(f"fast path: body is not JSON ({e}); content-type {resp.request.headers.get('content-type')}")
+    except Exception:
+        fields = multipart_fields(resp.request.post_data or "")
+        log("fast path: form fields " + ", ".join(f"{k}={v[:40]!r}" for k, v in fields
+                                                   if not re.search(r"title|description|csrf|token|email|name|phone", k, re.I)))
     if j.get("success") and j.get("referenceNumber"):
         return "ok", str(j.get("referenceNumber"))
     if j.get("success"):
