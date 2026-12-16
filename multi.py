@@ -122,8 +122,19 @@ def load_members():
 
 
 def owner():
+    """The owner's hours: edited on the owner page (database), else config.json."""
     with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
         cfg = json.load(f)
+    keys = bot_keys()
+    if keys:
+        try:
+            row = rpc("bot_owner", {"p_token": keys[0]})
+            if row and row.get("slots"):
+                cfg = dict(cfg, slots=row["slots"] if row.get("active", True) else [],
+                           group_size=row.get("group_size") or cfg.get("group_size", 4),
+                           end_date=row.get("end_date") or cfg.get("end_date"))
+        except Exception as e:
+            log(f"owner hours from the database failed ({e}) - using config.json")
     return {"key": "owner", "name": "owner", "cfg": cfg}
 
 

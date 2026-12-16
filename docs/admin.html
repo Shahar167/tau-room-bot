@@ -27,6 +27,9 @@ tr.off td{color:var(--mute)}
 h2{font-size:20px;margin:32px 0 8px}
 .grid td,.grid th{text-align:center;font-size:14px;padding:8px 6px}
 .grid td.cell{white-space:normal}
+select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-height:44px}
+.mrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.x{background:transparent;color:var(--mute);font-size:22px;padding:0 8px}
 </style>
 </head>
 <body>
@@ -38,6 +41,16 @@ h2{font-size:20px;margin:32px 0 8px}
 </form>
 <div id="err" role="alert"></div>
 <div id="out" hidden>
+  <h2 style="margin-top:8px">השעות שלי</h2>
+  <div id="mine"></div>
+  <p style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
+    <button type="button" class="ghost" id="addMine">+ יום נוסף</button>
+    <label>אנשים <select id="mGroup"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
+    <label>עד <input id="mEnd" type="date" style="width:auto"></label>
+    <label><input type="checkbox" id="mStop" style="width:auto;min-height:0"> להפסיק לשריין לי</label>
+  </p>
+  <p><button type="button" id="saveMine">שמירת השעות שלי</button> <span id="mineMsg" role="status"></span></p>
+  <h2>כל הנרשמים</h2>
   <div class="wrap"><table>
     <thead><tr><th>שם</th><th>ימים ושעות</th><th>אנשים</th><th>עד</th><th>מצב</th></tr></thead>
     <tbody id="rows"></tbody>
@@ -82,8 +95,42 @@ function render(list){
     }).join('') + '</tr>';
   }
   $('gbody').innerHTML = body;
+  const me = list.find(m => m.is_owner);
+  if (me) {
+    $('mine').innerHTML = ''; (me.slots || []).forEach(mineRow);
+    $('mGroup').value = me.group_size; $('mEnd').value = me.end_date; $('mStop').checked = !me.active;
+  }
   $('login').hidden = true; $('out').hidden = false;
 }
+const HOURS = Array.from({length: 14}, (_, i) => 8 + i);
+function mineRow(v) {
+  const d = document.createElement('div'); d.className = 'mrow';
+  d.innerHTML = `<select class="d" aria-label="יום">${DAYS.slice(0,5).map((n,i)=>`<option value="${i}">${n}</option>`).join('')}</select>
+    מ־<select class="s" aria-label="משעה">${HOURS.slice(0,13).map(h=>`<option value="${h}">${h}:00</option>`).join('')}</select>
+    עד <select class="e" aria-label="עד שעה">${HOURS.slice(1).map(h=>`<option value="${h}">${h}:00</option>`).join('')}</select>
+    <button type="button" class="x" aria-label="הסרת היום">×</button>`;
+  if (v) { d.querySelector('.d').value = v.weekday; d.querySelector('.s').value = v.start; d.querySelector('.e').value = v.end; }
+  else { d.querySelector('.s').value = 12; d.querySelector('.e').value = 14; }
+  d.querySelector('.x').onclick = () => { d.remove(); syncMine(); };
+  $('mine').appendChild(d); syncMine();
+}
+function syncMine() { $('addMine').hidden = $('mine').children.length >= 2; }
+$('addMine').addEventListener('click', () => mineRow());
+$('saveMine').addEventListener('click', async () => {
+  const slots = [...$('mine').children].map(r => ({weekday:+r.querySelector('.d').value, start:+r.querySelector('.s').value, end:+r.querySelector('.e').value}));
+  const bad = slots.find(x => x.end <= x.start || x.end - x.start > 3);
+  if (!slots.length) return $('mineMsg').textContent = 'צריך לפחות יום אחד.';
+  if (bad) return $('mineMsg').textContent = `ביום ${DAYS[bad.weekday]}: עד 3 שעות, וסיום אחרי ההתחלה.`;
+  if (new Set(slots.map(x => x.weekday)).size !== slots.length) return $('mineMsg').textContent = 'אותו יום פעמיים.';
+  $('mineMsg').textContent = 'שומר…';
+  let key = ''; try { key = localStorage.getItem('ownerKey') || ''; } catch(e) {}
+  key = key || $('key').value.trim();
+  const r = await fetch(`${SB}/rest/v1/rpc/owner_update`, {method:'POST',
+    headers:{'Content-Type':'application/json', apikey:KEY, Authorization:`Bearer ${KEY}`},
+    body: JSON.stringify({p_key:key, p_slots:slots, p_group:+$('mGroup').value, p_end:$('mEnd').value, p_active:!$('mStop').checked})});
+  if (r.ok) { $('mineMsg').textContent = '✅ נשמר. חל מהשמירה הבאה.'; start(key); }
+  else { const j = await r.json().catch(()=>({})); $('mineMsg').textContent = 'לא נשמר: ' + (j.message || r.status); }
+});
 async function start(key){
   try { render(await load(key)); try{localStorage.setItem('ownerKey', key);}catch(e){} }
   catch(e){ $('err').textContent = e.message; $('login').hidden = false; $('out').hidden = true; }

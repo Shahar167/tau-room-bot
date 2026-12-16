@@ -35,6 +35,30 @@ p{margin:0 0 12px;max-width:70ch}
     <li>מתקינים התראות בטלפון</li>
     <li>מקבלים ✅ כשהחדר נשמר</li>
   </ul>
+  <div class="modes">
+    <a href="#f" class="mode" id="goNew">הרשמה חדשה</a>
+    <a href="#editBox" class="mode" id="goEdit">כבר נרשמתי – עריכת השמירה</a>
+  </div>
+</section>
+
+<style>
+.modes{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.mode{background:#fff;color:var(--acc);font-weight:700;border-radius:10px;padding:10px 16px;text-decoration:none}
+#editBox{border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:24px;max-width:640px}
+#editBox .line{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+#editBox input{flex:1 1 220px}
+.must{border:2px solid var(--acc);border-radius:14px;padding:14px 16px}
+.must h3{margin:0 0 6px;font-size:18px}
+.must ol{margin:6px 0 10px;padding-inline-start:22px}
+</style>
+<section id="editBox">
+  <h2 style="margin-top:0">עריכת השמירה שלי</h2>
+  <p class="hint" style="margin:0">רוצים יותר או פחות זמן, יום אחר, להפסיק או סיסמה חדשה? מקלידים את המייל שנרשמתם איתו, הפרטים נטענים לטופס, משנים ושומרים.</p>
+  <div class="line">
+    <input id="editEmail" type="email" dir="ltr" autocomplete="username" placeholder="המייל שנרשמתם איתו" aria-label="המייל שנרשמתם איתו">
+    <button type="button" class="ghost" id="loadMine">טעינת השמירה שלי</button>
+  </div>
+  <div id="editMsg" class="hint" role="status" style="margin-top:8px"></div>
 </section>
 
 
@@ -88,11 +112,17 @@ button{font:inherit;font-weight:700;border:0;border-radius:10px;min-height:44px;
       <input id="end" type="date" value="2027-01-31" required>
     </label>
 
-    <div>
-      <strong>התראות לטלפון</strong>
-      <p class="hint" style="margin:4px 0 8px">מתקינים את האפליקציה ntfy (חינם, Android ו-iPhone), לוחצים + ונרשמים לשם הזה:</p>
-      <div class="topic"><code id="topic" dir="ltr"></code><button type="button" class="ghost" id="copy">העתקה</button>
-      <a id="topicLink" href="#" target="_blank" rel="noopener">או פתיחה בדפדפן</a></div>
+    <div class="must" id="ntfyBox">
+      <h3>חובה: אפליקציית ההתראות ntfy</h3>
+      <p class="hint" style="margin:0">דרכה הבוט מודיע לך שהחדר נשמר, באיזה חדר ומתי. בלי זה לא תדעו איפה החדר שלכם.</p>
+      <ol>
+        <li>מורידים את <b>ntfy</b> (חינם): <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">iPhone</a> · <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener">Android</a></li>
+        <li>פותחים את האפליקציה ולוחצים <b>+</b></li>
+        <li>מדביקים את הקוד הזה ולוחצים Subscribe:</li>
+      </ol>
+      <div class="topic"><code id="topic" dir="ltr"></code><button type="button" class="ghost" id="copy">העתקת הקוד</button></div>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="ntfyDone"> הורדתי את ntfy והכנסתי את הקוד</label>
+      <p class="hint" id="keepTopic" hidden style="margin:8px 0 0">בעריכה הקוד נשאר כמו שהיה, אין צורך להירשם שוב באפליקציה.</p>
     </div>
 
     <label class="check"><input type="checkbox" id="stop"> להפסיק לשריין לי (ההרשמה נשארת, הבוט לא יזמין)</label>
@@ -116,7 +146,7 @@ button{font:inherit;font-weight:700;border:0;border-radius:10px;min-height:44px;
     <li><b>20 דקות</b>להגיע, אחרת החדר משתחרר</li>
     <li><b>2 אנשים</b>לפחות בחדר</li>
   </ul>
-  <p class="hint" style="margin-top:12px"><b>לערוך את השמירה:</b> רוצים יותר או פחות זמן, יום אחר, או סיסמה חדשה? ממלאים את הטופס שוב עם אותו מייל ושומרים, וההרשמה מתעדכנת. השינוי חל מהשמירה הבאה. חדר שכבר נשמר לשבוע הקרוב אפשר לשנות ישירות באתר הספרייה.</p>
+  <p class="hint" style="margin-top:12px"><b>לערוך את השמירה:</b> לוחצים למעלה "כבר נרשמתי – עריכת השמירה", מקלידים את המייל, משנים ושומרים. השינוי חל מהשמירה הבאה. חדר שכבר נשמר לשבוע הקרוב אפשר לשנות ישירות באתר הספרייה.</p>
 </section>
 
 </main>
@@ -176,6 +206,36 @@ if (saved && saved.email) {
   slotRow();
 }
 
+// ---- edit: load my registration by email (from any device)
+let editingRemote = false;
+if (saved && saved.email) { editingRemote = true; setTopicMode(true); }
+$('goNew').addEventListener('click', () => {
+  editingRemote = false; $('formTitle').textContent = 'הרשמה'; $('submit').textContent = 'הרשמה';
+  $('editNote').hidden = true; setTopicMode(false);
+});
+$('loadMine').addEventListener('click', async () => {
+  const email = $('editEmail').value.trim();
+  if (!email) { $('editMsg').textContent = 'צריך להקליד מייל.'; return; }
+  $('editMsg').textContent = 'טוען…';
+  try {
+    const r = await rpc('get_my_registration', {p_email: email});
+    if (!r) { $('editMsg').textContent = 'לא מצאתי הרשמה עם המייל הזה. אפשר להירשם בטופס למטה.'; return; }
+    $('name').value = r.name; $('email').value = email;
+    $('group').value = r.group_size; $('end').value = r.end_date; $('stop').checked = !r.active;
+    $('slots').innerHTML = ''; (r.slots || []).forEach(slotRow);
+    editingRemote = true; setTopicMode(true);
+    $('formTitle').textContent = 'עריכת השמירה שלי'; $('submit').textContent = 'שמירת השינויים';
+    $('editNote').hidden = false;
+    $('editNote').textContent = 'הפרטים שלך נטענו. משנים מה שרוצים, מקלידים שוב את הסיסמה לאתר הספרייה ושומרים.';
+    $('editMsg').textContent = '✅ נטען. גללו לטופס למטה.';
+    $('formTitle').scrollIntoView({behavior: 'smooth'});
+  } catch (e) { $('editMsg').textContent = 'משהו השתבש: ' + e.message; }
+});
+function setTopicMode(keep) {
+  $('keepTopic').hidden = !keep;
+  $('ntfyDone').closest('label').hidden = keep;
+}
+
 // ---- notifications topic (kept in this browser so re-registering keeps the same one)
 let topic = null;
 try { topic = localStorage.getItem('roomTopic'); } catch (e) {}
@@ -185,7 +245,6 @@ if (!topic) {
   try { localStorage.setItem('roomTopic', topic); } catch (e) {}
 }
 $('topic').textContent = topic;
-$('topicLink').href = 'https://ntfy.sh/' + topic;
 $('copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(topic); $('copy').textContent = 'הועתק'; } catch (e) { $('copy').textContent = 'סמנו והעתיקו ידנית'; }
 });
@@ -210,9 +269,7 @@ async function encrypt(password, jwk) {
 function show(kind, text) { const m = $('msg'); m.className = kind; m.textContent = text; }
 function friendly(err) {
   const t = err.message || '';
-  const m = t.match(/TAKEN:(.*):(\d):(\d+)-(\d+)/);
-  if (m) return `ביום ${DAYS[+m[2]]} השעות ${m[3]}:00–${m[4]}:00 חופפות לשעות של ${m[1]}. בחרו שעות אחרות (הטבלה למעלה מראה מה פנוי).`;
-  if (t.includes('owner email')) return 'המייל הזה שייך למנהל הבוט, והוא מוגדר אצלו בנפרד.';
+  if (t.includes('owner email')) return 'המייל הזה שייך למנהל הבוט. את השעות שלו עורכים בדף המנהל.';
   if (t.includes('bad email')) return 'המייל לא נראה תקין.';
   if (t.includes('one slot per day')) return 'אפשר לבחור כל יום פעם אחת בלבד.';
   if (t.includes('bad slot')) return 'השעות לא תקינות: עד 3 שעות ביום, בין 8:00 ל-21:00.';
@@ -229,17 +286,22 @@ $('f').addEventListener('submit', async ev => {
     if (s.end - s.start > 3) return show('err', `ביום ${DAYS[s.weekday]} בחרת יותר מ-3 שעות. הספרייה מרשה עד 3 שעות ביום.`);
   }
   if (new Set(slots.map(s => s.weekday)).size !== slots.length) return show('err', 'בחרת את אותו יום פעמיים.');
+  if (!editingRemote && !$('ntfyDone').checked && !$('stop').checked) {
+    $('ntfyBox').scrollIntoView({behavior: 'smooth'});
+    return show('err', 'חובה להוריד את ntfy ולהכניס את הקוד, ואז לסמן את התיבה. בלי זה לא תדעו איזה חדר נשמר לכם.');
+  }
   $('submit').disabled = true; show('ok', 'שומר…');
   try {
     const jwk = await rpc('get_public_key');
     if (!jwk) throw new Error('המערכת עוד לא מוכנה (הבוט לא רץ פעם ראשונה). נסו שוב בעוד שעה.');
     const secret = await encrypt(pw, jwk);
     await rpc('register_member', {p_name: name, p_email: email, p_secret: secret, p_slots: slots,
-      p_group: +$('group').value, p_end: $('end').value, p_topic: topic, p_active: !$('stop').checked});
+      p_group: +$('group').value, p_end: $('end').value, p_topic: editingRemote ? '' : topic, p_active: !$('stop').checked});
     $('pw').value = '';
     try { localStorage.setItem('roomReg', JSON.stringify({name, email, slots, group: +$('group').value, end: $('end').value})); } catch (e) {}
     show('ok', $('stop').checked ? 'עודכן: הבוט לא ישריין לך יותר.'
-      : `נרשמת! ✅ מעכשיו, בכל שבוע ביום שבחרת, הבוט ישמור לך חדר לאותו יום בשבוע הבא. ודאו שנרשמתם באפליקציית ntfy לשם ${topic}, שם יגיעו ההתראות.`);
+      : editingRemote ? 'נשמר ✅ השינויים חלים מהשמירה הבאה. ההתראות ממשיכות להגיע לאותו מקום באפליקציה.'
+      : `נרשמת! ✅ מעכשיו, בכל שבוע ביום שבחרת, הבוט ישמור לך חדר לאותו יום בשבוע הבא. ההתראות יגיעו באפליקציית ntfy לקוד ${topic}.`);
   } catch (e) {
     show('err', friendly(e));
   } finally {
