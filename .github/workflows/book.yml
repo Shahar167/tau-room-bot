@@ -22,6 +22,9 @@ on:
       only:
         description: "Only this person: owner, or a friend's email. Empty = everyone"
         default: ""
+      test_burst:
+        description: "Speed test on a date 3 weeks ahead (always refused, books nothing). 1 = run it"
+        default: ""
 
 concurrency:
   group: booking
@@ -41,6 +44,7 @@ jobs:
       EXTEND_REF: ${{ github.event.inputs.extend_ref }}
       EXTEND_TO: ${{ github.event.inputs.extend_to }}
       ONLY: ${{ github.event.inputs.only }}
+      TEST_BURST: ${{ github.event.inputs.test_burst }}
       BOT_KEY: ${{ secrets.BOT_KEY }}
     steps:
       - uses: actions/checkout@v4

@@ -190,7 +190,7 @@ def start(person):
 # ---------------------------------------------------------------- entry points
 def check():
     now = dt.datetime.now(IL)
-    if os.environ.get("EXTEND_REF", "").strip():
+    if os.environ.get("EXTEND_REF", "").strip() or os.environ.get("TEST_BURST", "").strip() == "1":
         due = True
     else:
         people = selected([owner()] + load_members())
@@ -204,7 +204,8 @@ def check():
 
 
 def run():
-    if os.environ.get("EXTEND_REF", "").strip():  # manual "extend this reservation" run, owner only
+    if os.environ.get("EXTEND_REF", "").strip() or os.environ.get("TEST_BURST", "").strip() == "1":
+        # manual runs for the owner only: "extend this reservation" or the speed test
         return subprocess.call([sys.executable, os.path.join(HERE, "book.py")])
     began = dt.datetime.now(IL)
     budget_end = began + dt.timedelta(minutes=BUDGET_MIN)

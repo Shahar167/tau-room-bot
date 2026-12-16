@@ -1,0 +1,28 @@
+name: Speed test (books nothing)
+
+# Exercises the fast booking path against a date 3 weeks ahead, which the library always refuses.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/speed-test.yml]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: Asia/Jerusalem
+      TAU_EMAIL: ${{ secrets.TAU_EMAIL }}
+      TAU_PASSWORD: ${{ secrets.TAU_PASSWORD }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      TEST_BURST: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install -q playwright==1.48.0
+          python -m playwright install --with-deps chromium
+      - run: python book.py

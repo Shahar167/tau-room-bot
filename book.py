@@ -16,6 +16,7 @@ Credentials come only from environment variables (GitHub Secrets):
 """
 
 import datetime as dt
+import email.utils
 import json
 import os
 import re
@@ -226,6 +227,120 @@ def click_button(page, label):
     raise RuntimeError(f"could not find the {label} button")
 
 
+
+# ---------------------------------------------------------------- fast submit
+# The scheduler is a single-page app: Create/Update send one POST and get JSON back
+# ({success, errors, referenceNumber, ...}). We click once a few seconds BEFORE the hour opens
+# (the scheduler refuses it as too early), record that exact request, and then let the browser
+# re-send it every 40 ms from just before the opening. The first copy that reaches the server
+# after it opens wins; later copies are refused as conflicts, so nothing is booked twice.
+SKIP_HEADERS = {"cookie", "content-length", "host", "origin", "referer", "user-agent", "connection",
+                "accept-encoding", "priority"}
+BURST_JS = r"""
+async ([url, headers, body, startMs, endMs, stepMs]) => {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const kind = j => {
+    const t = JSON.stringify((j && (j.errors || j.raw || j.err)) || '').toLowerCase();
+    if (/conflict|התנגש|מתנגש|already reserved|not available/.test(t)) return 'taken';
+    if (/limit|exceed|maximum|per week|per day|מגבל|חריג/.test(t)) return 'limit';
+    return 'retry';
+  };
+  while (Date.now() < startMs) await sleep(Math.min(25, startMs - Date.now()));
+  let result = null, last = null, stop = null, n = 0, firstOkAt = null;
+  const inflight = [];
+  while (!result && !stop && Date.now() < endMs) {
+    n++;
+    const sent = Date.now();
+    inflight.push(fetch(url, {method: 'POST', headers, body, credentials: 'include'})
+      .then(r => r.text())
+      .then(t => {
+        let j; try { j = JSON.parse(t); } catch (e) { j = {raw: t.slice(0, 300)}; }
+        if (j && j.success) { if (!result) { result = j; firstOkAt = sent; } }
+        else { last = j; const k = kind(j); if (k !== 'retry' && !result) stop = k; }
+      })
+      .catch(e => { last = {err: String(e)}; }));
+    await sleep(stepMs);
+  }
+  await Promise.allSettled(inflight);
+  return {result, last, stop, n, firstOkAt};
+}
+"""
+
+
+def server_offset(page):
+    """Seconds to add to our clock to get the scheduler's clock (from its Date header ticks)."""
+    offsets, prev = [], None
+    for _ in range(24):
+        t0 = time.time()
+        try:
+            r = page.request.head(f"{BASE}/index.php", timeout=10000)
+            srv = email.utils.parsedate_to_datetime(r.headers.get("date")).timestamp()
+        except Exception:
+            continue
+        mid = (t0 + time.time()) / 2
+        if prev and srv > prev[1]:
+            offsets.append(srv - (prev[0] + mid) / 2)
+        prev = (mid, srv)
+        time.sleep(0.05)
+    if not offsets:
+        return 0.0
+    offsets.sort()
+    off = offsets[len(offsets) // 2]
+    log(f"scheduler clock offset {off:+.2f}s ({len(offsets)} ticks)")
+    return off if abs(off) < 120 else 0.0
+
+
+def classify(errors):
+    t = json.dumps(errors, ensure_ascii=False).lower()
+    if re.search(r"conflict|התנגש|מתנגש|already reserved|not available", t):
+        return "taken"
+    if re.search(r"limit|exceed|maximum|per week|per day|מגבל|חריג", t):
+        return "limit"
+    if re.search(r"advance|notice|too far|in the future|מראש", t):
+        return "early"
+    return "other"
+
+
+def fast_submit(page, label, open_at, window_s=45):
+    """Returns ("ok", ref) / ("taken"|"limit", text), or None to fall back to clicking."""
+    off = server_offset(page)
+    t_open = open_at.timestamp() - off            # the opening moment, on our clock
+    while time.time() < t_open - 5:
+        time.sleep(min(1, t_open - 5 - time.time()))
+    try:
+        with page.expect_response(lambda r: r.request.method == "POST" and "schedule.tau.ac.il" in r.url,
+                                  timeout=20000) as info:
+            click_button(page, label)
+        resp = info.value
+        j = resp.json()
+    except Exception as e:
+        log(f"fast path: could not record the request ({e}) - falling back")
+        return None
+    if not isinstance(j, dict) or "success" not in j:
+        log(f"fast path: unexpected answer {str(j)[:200]} - falling back")
+        return None
+    if j.get("success"):
+        return "ok", str(j.get("referenceNumber") or "")
+    first = classify(j.get("errors"))
+    log(f"fast path: first click answered {first}: {short(json.dumps(j.get('errors'), ensure_ascii=False))}")
+    if first in ("taken", "limit"):
+        return first, short(json.dumps(j.get("errors"), ensure_ascii=False))
+    req = resp.request
+    headers = {k: v for k, v in req.headers.items() if k.lower() not in SKIP_HEADERS and not k.startswith(":")}
+    r = page.evaluate(BURST_JS, [req.url, headers, req.post_data,
+                                 (t_open - 1.5) * 1000, (t_open + window_s) * 1000, 40])
+    if r.get("result"):
+        late = (r["firstOkAt"] / 1000 - t_open) if r.get("firstOkAt") else 0
+        log(f"fast path: booked after {r['n']} tries, request sent {late:+.3f}s from the opening")
+        return "ok", str(r["result"].get("referenceNumber") or "")
+    errs = (r.get("last") or {})
+    text = short(json.dumps(errs.get("errors") or errs, ensure_ascii=False))
+    log(f"fast path: no success after {r.get('n')} tries; stop={r.get('stop')}; last={text}")
+    if r.get("stop") in ("taken", "limit"):
+        return r["stop"], text
+    return None
+
+
 def try_create(page, rid, day, h1, h2, title, open_at, dry):
     goto(page, form_url(rid, day, h1, h2))
     page.wait_for_timeout(1500)
@@ -233,10 +348,20 @@ def try_create(page, rid, day, h1, h2, title, open_at, dry):
         page.get_by_label("Title").first.fill(title)
     except Exception:
         pass
-    wait_until(open_at)
     if dry:
+        wait_until(open_at)
         log(f"DRY_RUN: would click Create for rid={rid}")
         return "dry", ""
+    fast = fast_submit(page, "Create", open_at)
+    if fast:
+        return fast
+    goto(page, form_url(rid, day, h1, h2))     # fall back: plain clicking, as before
+    page.wait_for_timeout(1000)
+    try:
+        page.get_by_label("Title").first.fill(title)
+    except Exception:
+        pass
+    wait_until(open_at)
     deadline = time.time() + 180
     while True:
         click_button(page, "Create")
@@ -277,10 +402,16 @@ def try_extend(page, ref, new_end, open_at, dry):
     if not dry:
         wait_until(open_at - dt.timedelta(seconds=90), "open edit page")  # fresh session right before
     end_select = open_edit_page(page, url)
-    wait_until(open_at)
     if dry:
+        wait_until(open_at)
         log(f"DRY_RUN: would extend {ref} to {new_end:02d}:00")
         return "dry", ""
+    end_select.select_option(f"{new_end:02d}:00")
+    fast = fast_submit(page, "Update", open_at)
+    if fast:
+        return fast[0], (fast[1] if fast[0] != "ok" else "")
+    end_select = open_edit_page(page, url)       # fall back: plain clicking, as before
+    wait_until(open_at)
     deadline = time.time() + 180
     while True:
         end_select.select_option(f"{new_end:02d}:00")
@@ -329,7 +460,7 @@ def main():
     day_txt = f"יום {HEB_DAYS[sunday_weekday(target)]} {target.day}.{target.month}"
     log(f"target {target} {start}:00-{end}:00, group {n}, dry={dry}")
 
-    opens = [dt.datetime.combine(today, dt.time(h + 1, 0, 2), IL) for h in range(start, end)]
+    opens = [dt.datetime.combine(today, dt.time(h + 1, 0, 0), IL) for h in range(start, end)]
     if os.environ.get("FORCE_WEEKDAY", "").strip() and dry:
         opens = [dt.datetime.now(IL)] * len(opens)  # test run: don't wait
 
@@ -423,7 +554,7 @@ def extend_only():
     """Manual run: extend an existing reservation (EXTEND_REF) to EXTEND_TO:00, the second that hour opens today."""
     ref = os.environ["EXTEND_REF"].strip()
     to = int(os.environ["EXTEND_TO"])
-    at = dt.datetime.combine(dt.datetime.now(IL).date(), dt.time(to, 0, 2), IL)
+    at = dt.datetime.combine(dt.datetime.now(IL).date(), dt.time(to, 0, 0), IL)
     dry = os.environ.get("DRY_RUN") == "1"
     if dry:
         at = dt.datetime.now(IL)  # test run: open the edit form now, never click Update
@@ -456,6 +587,29 @@ def extend_only():
             browser.close()
 
 
+def test_burst():
+    """TEST_BURST=1: try the fast path for a date 3 weeks ahead, which the scheduler always refuses.
+    Checks recording + re-sending + reading the answers without booking anything."""
+    from playwright.sync_api import sync_playwright
+    day = dt.datetime.now(IL).date() + dt.timedelta(days=21)
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(locale="en-US", timezone_id="Asia/Jerusalem")
+        page.set_default_timeout(30000)
+        try:
+            login(page)
+            goto(page, form_url(ROOMS_SMALL[0][0], day, 8, 9))
+            page.wait_for_timeout(1500)
+            res = fast_submit(page, "Create", dt.datetime.now(IL) + dt.timedelta(seconds=8), window_s=3)
+            notify(f"🧪 בדיקת מהירות: {res!r} (צפוי None או סירוב, כי {day} רחוק מדי). פרטים בלוג.")
+            return 0
+        except Exception as e:
+            notify(f"❌ בדיקת מהירות נכשלה: {e}")
+            return 1
+        finally:
+            browser.close()
+
+
 def check_due():
     """Cheap pre-check run every hour: is today's first opening within the next ~75 minutes?"""
     cfg = load_config()
@@ -483,6 +637,8 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--check":
         check_due()
         sys.exit(0)
+    if os.environ.get("TEST_BURST", "").strip() == "1":
+        sys.exit(test_burst())
     if os.environ.get("EXTEND_REF", "").strip():
         sys.exit(extend_only())
     sys.exit(main())
