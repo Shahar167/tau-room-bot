@@ -1,0 +1,26 @@
+name: Connect bot to sign-up site
+
+# Lets the bot register its public key with the sign-up database right away
+# (the booking workflow may be busy for hours). Safe to run any time; it books nothing.
+on:
+  push:
+    branches: [main]
+    paths: [multi.py, .github/workflows/claim.yml]
+  workflow_dispatch:
+
+jobs:
+  claim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TZ: Asia/Jerusalem
+      TAU_PASSWORD: ${{ secrets.TAU_PASSWORD }}
+      BOT_KEY: ${{ secrets.BOT_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install -q cryptography==43.0.3
+          python -c "import multi; people = multi.load_members(); print(f'connected; {len(people)} friend(s) signed up')"
