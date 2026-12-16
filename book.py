@@ -241,6 +241,7 @@ async ([url, headers, body, startMs, endMs, stepMs]) => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const kind = j => {
     const t = JSON.stringify((j && (j.errors || j.raw || j.err)) || '').toLowerCase();
+    if (/later than|in advance|notice|in the future|too far|מאוחר מ|מראש/.test(t)) return 'retry';
     if (/conflict|התנגש|מתנגש|already reserved|not available/.test(t)) return 'taken';
     if (/limit|exceed|maximum|per week|per day|מגבל|חריג/.test(t)) return 'limit';
     return 'retry';
@@ -292,12 +293,13 @@ def server_offset(page):
 
 def classify(errors):
     t = json.dumps(errors, ensure_ascii=False).lower()
+    # e.g. "cannot book later than 23/12/2026 12:29:47" = the hour isn't open yet
+    if re.search(r"later than|in advance|notice|in the future|too far|מאוחר מ|מראש", t):
+        return "early"
     if re.search(r"conflict|התנגש|מתנגש|already reserved|not available", t):
         return "taken"
     if re.search(r"limit|exceed|maximum|per week|per day|מגבל|חריג", t):
         return "limit"
-    if re.search(r"advance|notice|too far|in the future|מראש", t):
-        return "early"
     return "other"
 
 
@@ -308,7 +310,9 @@ def fast_submit(page, label, open_at, window_s=45):
     while time.time() < t_open - 5:
         time.sleep(min(1, t_open - 5 - time.time()))
     try:
-        with page.expect_response(lambda r: r.request.method == "POST" and "schedule.tau.ac.il" in r.url,
+        # the save call is POST .../Web/api/reservation.php?action=create (or update)
+        with page.expect_response(lambda r: r.request.method == "POST" and "api/reservation.php" in r.url
+                                  and re.search(r"action=(create|update)", r.url, re.I),
                                   timeout=20000) as info:
             click_button(page, label)
         resp = info.value
@@ -319,6 +323,7 @@ def fast_submit(page, label, open_at, window_s=45):
     if not isinstance(j, dict) or "success" not in j:
         log(f"fast path: unexpected answer {str(j)[:200]} - falling back")
         return None
+    log(f"fast path: recorded {resp.request.url}")
     if j.get("success"):
         return "ok", str(j.get("referenceNumber") or "")
     first = classify(j.get("errors"))
