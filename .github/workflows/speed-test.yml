@@ -1,6 +1,6 @@
 name: Speed test (books nothing)
 
-# Exercises the fast booking path against a date 3 weeks ahead, which the library always refuses (v5).
+# Exercises the fast booking path against a date 3 weeks ahead, which the library always refuses (v6).
 on:
   workflow_dispatch:
   push:

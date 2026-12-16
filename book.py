@@ -358,9 +358,15 @@ def fast_submit(page, label, open_at, window_s=45):
             if re.search(r"resource|begin|end|start|date|reference|series", k, re.I):
                 log(f"fast path: body {k} = {json.dumps(v)[:120]}")
     except Exception:
-        fields = multipart_fields(resp.request.post_data or "")
-        log("fast path: form fields " + ", ".join(f"{k}={v[:40]!r}" for k, v in fields
-                                                   if not re.search(r"title|description|csrf|token|email|name|phone", k, re.I)))
+        fields = dict(multipart_fields(resp.request.post_data or ""))
+        try:
+            r = json.loads(fields.get("request", "{}")).get("reservation", {})
+            log("fast path: reservation keys " + ", ".join(sorted(r.keys())))
+            for k, v in r.items():
+                if re.search(r"resource|start|end|begin|date|reference|schedule|series|update", k, re.I):
+                    log(f"fast path: reservation {k} = {json.dumps(v)[:150]}")
+        except Exception as e:
+            log(f"fast path: could not read the request field ({e}); fields: {', '.join(fields)}")
     if j.get("success") and j.get("referenceNumber"):
         return "ok", str(j.get("referenceNumber"))
     if j.get("success"):
