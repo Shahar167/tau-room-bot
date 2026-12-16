@@ -212,6 +212,9 @@ if (saved && saved.email) { editingRemote = true; setTopicMode(true); }
 $('goNew').addEventListener('click', () => {
   editingRemote = false; $('formTitle').textContent = 'הרשמה'; $('submit').textContent = 'הרשמה';
   $('editNote').hidden = true; setTopicMode(false);
+  for (const id of ['name','email','pw']) $(id).value = '';
+  $('stop').checked = false; $('group').value = 4; $('end').value = '2027-01-31';
+  $('slots').innerHTML = ''; slotRow();
 });
 $('loadMine').addEventListener('click', async () => {
   const email = $('editEmail').value.trim();
