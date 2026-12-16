@@ -180,7 +180,8 @@ def start(person):
     env.pop("BOT_KEY", None)
     if person["key"] != "owner":
         env.update({"TAU_EMAIL": person["email"], "TAU_PASSWORD": person["password"],
-                    "NTFY_TOPIC": person["topic"], "CONFIG_JSON": json.dumps(person["cfg"])})
+                    "NTFY_TOPIC": person["topic"], "CONFIG_JSON": json.dumps(person["cfg"]),
+                    "BOT_STYLE": "friend"})
         env.pop("EXTEND_REF", None)
     log(f"starting the booking for {person['name']}")
     return subprocess.Popen([sys.executable, os.path.join(HERE, "book.py")], env=env)

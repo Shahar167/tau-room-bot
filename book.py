@@ -45,6 +45,10 @@ def log(msg):
     log_lines.append(line)
 
 
+FRIEND = os.environ.get("BOT_STYLE") == "friend"   # set by multi.py for friends who signed up on the site
+FRIEND_READY = "הבוט של שחר המלך דואג לך לחדר, אין מה לדאוג הכל תקין."
+
+
 def notify(msg):
     log("NOTIFY: " + msg)
     topic = os.environ.get("NTFY_TOPIC", "").strip()
@@ -352,7 +356,7 @@ def main():
             if not dry:
                 wait_until(opens[0] - dt.timedelta(minutes=15), "ready notice")
                 goto(page, f"{BASE}/schedule.php")  # re-checks the login, logs in again if needed
-            notify("הכל תקין המלך, תכף אני אנסה לשמור לך חדר בספריה שתוכל ללמוד בפנאן")
+            notify(FRIEND_READY if FRIEND else "הכל תקין המלך, תכף אני אנסה לשמור לך חדר בספריה שתוכל ללמוד בפנאן")
 
             # 1) first hour, the second it opens
             ref, room = None, None
@@ -371,7 +375,10 @@ def main():
                 notify(f"❌ נתפס לפני: אין חדר פנוי ל{day_txt} {start}:00-{start+1}:00.")
                 return 0
             log(f"booked {room} ref {ref}")
-            notify(f"✅ שמרתי {room} ל{day_txt} {start}:00-{start+1}:00 (אסמכתא {ref}). עכשיו אאריך כל שעה עד {end}:00.")
+            if FRIEND:
+                notify(f"הבוט של שחר דואג לך, שמרתי {room} ל{day_txt} {start}:00-{start+1}:00 (אסמכתא {ref}). אאריך כל שעה עד {end}:00.")
+            else:
+                notify(f"✅ שמרתי {room} ל{day_txt} {start}:00-{start+1}:00 (אסמכתא {ref}). עכשיו אאריך כל שעה עד {end}:00.")
             booked_end = start + 1
 
             # 2) extend hour by hour
@@ -381,11 +388,16 @@ def main():
                 if res == "ok":
                     booked_end = h + 1
                     log(f"extended to {booked_end}:00")
+                    if FRIEND:
+                        notify(f"הבוט של שחר דואג לך, שמרתי {room} ל{day_txt} {start}:00-{booked_end}:00.")
                 else:
                     notify(f"⚠️ השעה {h}:00-{h+1}:00 נתפסה לפני ({info}). ההזמנה נשארת עד {booked_end}:00.")
                     break
 
-            notify(f"✅ שוריין: {room}, {day_txt}, {start}:00-{booked_end}:00 (אסמכתא {ref}). להגיע תוך 20 דקות מתחילת ההזמנה.")
+            if FRIEND:
+                notify(f"איזה מזל שיש את הבוט של שחר המלך! החדר {room} שמור ל{day_txt} לשעות {start}:00-{booked_end}:00 (אסמכתא {ref}). להגיע תוך 20 דקות מתחילת ההזמנה.")
+            else:
+                notify(f"✅ שוריין: {room}, {day_txt}, {start}:00-{booked_end}:00 (אסמכתא {ref}). להגיע תוך 20 דקות מתחילת ההזמנה.")
             return 0
         except Exception as e:
             notify(f"❌ הבוט נתקע: {e}")
@@ -404,7 +416,7 @@ def ready_notice(page, at, new_end):
     goto(page, f"{BASE}/schedule.php")  # logs in again if the session expired
     if logged_out(page):
         raise RuntimeError("could not log in before the extension")
-    notify(f"הכל תקין המלך, עוד רבע שעה אני מאריך לך את החדר עד {new_end}:00")
+    notify(FRIEND_READY if FRIEND else f"הכל תקין המלך, עוד רבע שעה אני מאריך לך את החדר עד {new_end}:00")
 
 
 def extend_only():
