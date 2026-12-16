@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>הטבלה של שחר</title>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1419);--ink:light-dark(#10151c,#eef2f6);--mute:light-dark(#5b6673,#9aa6b2);--line:light-dark(#dfe4ea,#2a333d);--acc:#1f5eff;--soft:light-dark(#eef3ff,#16213a);--bad:light-dark(#c62828,#ff8a80)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Rubik,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:clamp(28px,5vw,40px);margin:8px 0 16px;font-weight:800}
+input{font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-height:44px;width:min(100%,360px)}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;min-height:44px;padding:0 18px;cursor:pointer;background:var(--acc);color:#fff}
+.ghost{background:var(--soft);color:var(--ink)}
+form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#err{color:var(--bad);margin-top:10px}
+.wrap{overflow-x:auto;margin-top:20px}
+table{border-collapse:collapse;width:100%;min-width:560px}
+th,td{text-align:right;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:700;color:var(--mute);font-size:14px}
+td.num{font-variant-numeric:tabular-nums}
+tr.off td{color:var(--mute)}
+.tag{display:inline-block;background:var(--soft);border-radius:999px;padding:1px 10px;font-size:13px;margin-inline-start:6px}
+h2{font-size:20px;margin:32px 0 8px}
+.grid td,.grid th{text-align:center;font-size:14px;padding:8px 6px}
+.grid td.cell{white-space:normal}
+</style>
+</head>
+<body>
+<main>
+<h1>הטבלה של שחר 🔒</h1>
+<form id="login" hidden>
+  <input id="key" type="password" autocomplete="current-password" placeholder="מפתח מנהל" aria-label="מפתח מנהל">
+  <button>כניסה</button>
+</form>
+<div id="err" role="alert"></div>
+<div id="out" hidden>
+  <div class="wrap"><table>
+    <thead><tr><th>שם</th><th>ימים ושעות</th><th>אנשים</th><th>עד</th><th>מצב</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <h2>לפי ימים</h2>
+  <div class="wrap"><table class="grid"><thead id="ghead"></thead><tbody id="gbody"></tbody></table></div>
+  <p style="margin-top:24px"><button class="ghost" id="logout" type="button">יציאה מהמכשיר הזה</button></p>
+</div>
+<script>
+const SB = 'https://ptuwxpxpxccbjrkcsjcu.supabase.co';
+const KEY = 'sb_publishable_UHFitBeagw-oLZwp5fHDdw_sZsH0ALg';
+const DAYS = ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function saved(){ try { return localStorage.getItem('ownerKey') || ''; } catch(e){ return ''; } }
+
+async function load(key){
+  $('err').textContent = '';
+  const r = await fetch(`${SB}/rest/v1/rpc/owner_schedule`, {method:'POST',
+    headers:{'Content-Type':'application/json', apikey:KEY, Authorization:`Bearer ${KEY}`},
+    body: JSON.stringify({p_key:key})});
+  if (!r.ok) throw new Error('המפתח לא נכון');
+  return r.json();
+}
+function render(list){
+  $('rows').innerHTML = list.map(m => {
+    const slots = (m.slots||[]).slice().sort((a,b)=>a.weekday-b.weekday)
+      .map(s => `${DAYS[s.weekday]} ${s.start}:00-${s.end}:00`).join('<br>');
+    const end = m.end_date ? m.end_date.split('-').reverse().join('.') : '';
+    return `<tr class="${m.active?'':'off'}"><td>${esc(m.name)}${m.is_owner?'<span class="tag">אתה</span>':''}</td>
+      <td class="num">${slots}</td><td class="num">${esc(m.group_size)}</td><td class="num">${end}</td>
+      <td>${m.active?'פעיל':'מושבת'}</td></tr>`;
+  }).join('');
+  const act = list.filter(m => m.active);
+  const days = [0,1,2,3,4];
+  $('ghead').innerHTML = '<tr><th>שעה</th>' + days.map(d=>`<th>${DAYS[d]}</th>`).join('') + '</tr>';
+  let body = '';
+  for (let h = 8; h < 21; h++) {
+    body += `<tr><th class="num">${h}:00</th>` + days.map(d => {
+      const who = act.filter(m => (m.slots||[]).some(s => s.weekday===d && s.start<=h && h<s.end)).map(m=>esc(m.name));
+      return `<td class="cell" style="${who.length?'background:var(--soft)':''}">${who.join(', ')}</td>`;
+    }).join('') + '</tr>';
+  }
+  $('gbody').innerHTML = body;
+  $('login').hidden = true; $('out').hidden = false;
+}
+async function start(key){
+  try { render(await load(key)); try{localStorage.setItem('ownerKey', key);}catch(e){} }
+  catch(e){ $('err').textContent = e.message; $('login').hidden = false; $('out').hidden = true; }
+}
+$('login').addEventListener('submit', e => { e.preventDefault(); start($('key').value.trim()); });
+$('logout').addEventListener('click', () => { try{localStorage.removeItem('ownerKey');}catch(e){} location.reload(); });
+const k = saved(); if (k) start(k); else $('login').hidden = false;
+</script>
+</main>
+</body>
+</html>
