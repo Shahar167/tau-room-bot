@@ -256,6 +256,7 @@ async ([url, headers, body, startMs, endMs, stepMs]) => {
       .then(r => r.text())
       .then(t => {
         let j; try { j = JSON.parse(t); } catch (e) { j = {raw: t.slice(0, 300)}; }
+        for (const k of ['data', 'response']) if (j && j[k] && typeof j[k] === 'object' && 'success' in j[k]) j = j[k];
         if (j && j.success) { if (!result) { result = j; firstOkAt = sent; } }
         else { last = j; const k = kind(j); if (k !== 'retry' && !result) stop = k; }
       })
@@ -291,6 +292,14 @@ def server_offset(page):
     return off if abs(off) < 120 else 0.0
 
 
+def unwrap(j):
+    """The API wraps the scheduler's answer: {"success": true, "data": {"success": false, "errors": [...]}}."""
+    for k in ("data", "response"):
+        if isinstance(j, dict) and isinstance(j.get(k), dict) and "success" in j[k]:
+            return j[k]
+    return j
+
+
 def classify(errors):
     t = json.dumps(errors, ensure_ascii=False).lower()
     # e.g. "cannot book later than 23/12/2026 12:29:47" = the hour isn't open yet
@@ -316,7 +325,9 @@ def fast_submit(page, label, open_at, window_s=45):
                                   timeout=20000) as info:
             click_button(page, label)
         resp = info.value
-        j = resp.json()
+        raw = resp.json()
+        log("fast path: answer keys " + (", ".join(raw.keys()) if isinstance(raw, dict) else type(raw).__name__))
+        j = unwrap(raw)
     except Exception as e:
         log(f"fast path: could not record the request ({e}) - falling back")
         return None
@@ -324,8 +335,19 @@ def fast_submit(page, label, open_at, window_s=45):
         log(f"fast path: unexpected answer {str(j)[:200]} - falling back")
         return None
     log(f"fast path: recorded {resp.request.url}")
+    try:  # structure only (keys and room/time fields), never personal values
+        body = json.loads(resp.request.post_data or "{}")
+        log("fast path: body keys " + ", ".join(sorted(body.keys())))
+        for k, v in body.items():
+            if re.search(r"resource|begin|end|start|date|reference|series", k, re.I):
+                log(f"fast path: body {k} = {json.dumps(v)[:120]}")
+    except Exception as e:
+        log(f"fast path: body is not JSON ({e}); content-type {resp.request.headers.get('content-type')}")
+    if j.get("success") and j.get("referenceNumber"):
+        return "ok", str(j.get("referenceNumber"))
     if j.get("success"):
-        return "ok", str(j.get("referenceNumber") or "")
+        log(f"fast path: success without a reference number: {json.dumps(raw)[:300]} - falling back")
+        return None
     first = classify(j.get("errors"))
     log(f"fast path: first click answered {first}: {short(json.dumps(j.get('errors'), ensure_ascii=False))}")
     if first in ("taken", "limit"):
