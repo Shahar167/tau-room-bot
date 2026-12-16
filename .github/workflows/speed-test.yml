@@ -1,6 +1,6 @@
 name: Speed test (books nothing)
 
-# Exercises the fast booking path against a date 3 weeks ahead, which the library always refuses (v6).
+# Exercises the fast booking path against a date 3 weeks ahead, which the library always refuses (v7).
 on:
   workflow_dispatch:
   push:
@@ -26,3 +26,9 @@ jobs:
           pip install -q playwright==1.48.0
           python -m playwright install --with-deps chromium
       - run: python book.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: speed-test-screens
+          path: "*.png"
+          if-no-files-found: ignore

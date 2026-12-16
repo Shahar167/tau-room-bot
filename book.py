@@ -346,6 +346,13 @@ def fast_submit(page, label, open_at, window_s=45):
         j = unwrap(raw)
     except Exception as e:
         log(f"fast path: could not record the request ({e}) - falling back")
+        try:
+            page.screenshot(path="fast-fail.png", full_page=True)
+            vis = page.locator("button:visible").all_inner_texts()
+            log("fast path: visible buttons: " + " | ".join(t.strip()[:30] for t in vis[:25]))
+            log("fast path: page text: " + short(body_text(page), 400))
+        except Exception:
+            pass
         return None
     if not isinstance(j, dict) or "success" not in j:
         log(f"fast path: unexpected answer {str(j)[:200]} - falling back")
