@@ -269,6 +269,42 @@ async ([url, headers, body, startMs, endMs, stepMs]) => {
 """
 
 
+LAST_REQUEST = {}   # the last save request recorded by fast_submit (for moving to another room)
+
+
+def send_once(page, url, headers, body):
+    """Send one save request from the page; returns the unwrapped JSON answer (or {})."""
+    now = time.time() * 1000
+    r = page.evaluate(BURST_JS, [url, headers, body, now, now + 500, 5000])
+    return r.get("result") or r.get("last") or {}
+
+
+def move_room(page, rooms, current_rid):
+    """The next hour in our room was taken: move the whole (extended) reservation to another free room.
+    Re-sends the recorded Update request with a different resourceIds. Returns (rid, name) or None."""
+    if not LAST_REQUEST.get("body") or "action=update" not in LAST_REQUEST.get("url", ""):
+        return None
+    fields = dict(multipart_fields(LAST_REQUEST["body"]))
+    old_json = fields.get("request")
+    if not old_json:
+        return None
+    try:
+        req = json.loads(old_json)
+    except Exception:
+        return None
+    for rid, rname in rooms:
+        if rid == current_rid:
+            continue
+        req["reservation"]["resourceIds"] = [rid]
+        body = LAST_REQUEST["body"].replace(old_json, json.dumps(req, ensure_ascii=False, separators=(",", ":")))
+        ans = send_once(page, LAST_REQUEST["url"], LAST_REQUEST["headers"], body)
+        if ans.get("success"):
+            log(f"moved the reservation to {rname}")
+            return rid, rname
+        log(f"move to {rname}: {classify(ans.get('errors'))}: {short(json.dumps(ans.get('errors') or ans, ensure_ascii=False))}")
+    return None
+
+
 def offset_from_answer(errors, t_answer):
     """Seconds to add to our clock to get the library server's clock.
     The 'too far in the future' answer names the latest bookable moment = server now + 7 days, e.g.
@@ -386,6 +422,7 @@ def fast_submit(page, label, open_at, window_s=45):
     t_open = open_at.timestamp() - offset_from_answer(j.get("errors"), t_answer)  # opening, on our clock
     req = resp.request
     headers = {k: v for k, v in req.headers.items() if k.lower() not in SKIP_HEADERS and not k.startswith(":")}
+    LAST_REQUEST.update(url=req.url, headers=headers, body=req.post_data or "")
     r = page.evaluate(BURST_JS, [req.url, headers, req.post_data,
                                  (t_open - 1.0) * 1000, (t_open + window_s) * 1000, 40])
     if r.get("result"):
@@ -400,9 +437,21 @@ def fast_submit(page, label, open_at, window_s=45):
     return None
 
 
+def ensure_button(page, url, label, tries=3):
+    """Open url and wait until the app has drawn the button; reload if it didn't."""
+    for attempt in range(tries):
+        goto(page, url)
+        try:
+            page.locator(f"button:has-text('{label}')").first.wait_for(state="visible", timeout=20000)
+            return True
+        except Exception:
+            log(f"the {label} button did not appear (try {attempt + 1}): {short(body_text(page), 200)}")
+    return False
+
+
 def try_create(page, rid, day, h1, h2, title, open_at, dry):
-    goto(page, form_url(rid, day, h1, h2))
-    page.wait_for_timeout(1500)
+    ensure_button(page, form_url(rid, day, h1, h2), "Create")
+    page.wait_for_timeout(500)
     try:
         page.get_by_label("Title").first.fill(title)
     except Exception:
@@ -465,6 +514,10 @@ def try_extend(page, ref, new_end, open_at, dry):
         wait_until(open_at)
         log(f"DRY_RUN: would extend {ref} to {new_end:02d}:00")
         return "dry", ""
+    try:
+        page.locator("button:has-text('Update')").first.wait_for(state="visible", timeout=20000)
+    except Exception:
+        end_select = open_edit_page(page, url)
     end_select.select_option(f"{new_end:02d}:00")
     fast = fast_submit(page, "Update", open_at)
     if fast:
@@ -553,7 +606,7 @@ def main():
             for rid, rname in rooms:
                 res, info = try_create(page, rid, target, start, start + 1, title, opens[0], dry)
                 if res in ("ok", "dry"):
-                    ref, room = info, rname
+                    ref, room, room_rid = info, rname, rid
                     break
                 if res == "limit":
                     notify(f"❌ המערכת סירבה בגלל מגבלה: {info}")
@@ -575,6 +628,12 @@ def main():
             for i, h in enumerate(range(start + 1, end), start=1):
                 ready_notice(page, opens[i], h + 1)
                 res, info = try_extend(page, ref, h + 1, opens[i], dry)
+                if res == "taken":
+                    moved = move_room(page, rooms, room_rid)
+                    if moved:
+                        room_rid, new_room = moved
+                        notify(f"🔁 {room} נתפס לשעה {h}:00, אז העברתי את כל ההזמנה ל{new_room} ({start}:00-{h+1}:00).")
+                        room, res = new_room, "ok"
                 if res == "ok":
                     booked_end = h + 1
                     log(f"extended to {booked_end}:00")
