@@ -31,28 +31,12 @@ p{margin:0 0 12px;max-width:70ch}
   <h1>שריון חדרי לימוד בספרייה</h1>
   <p class="lead">נרשמים פעם אחת, והבוט שומר לך חדר בספריית מדעים מדויקים בשנייה שהוא נפתח להזמנה, שבוע מראש, ומאריך כל שעה. לא צריך מחשב דולק.</p>
   <ul class="steps">
-    <li>בוחרים יום ושעות שאף אחד לא תפס</li>
+    <li>בוחרים ימים ושעות</li>
     <li>מתקינים התראות בטלפון</li>
     <li>מקבלים ✅ כשהחדר נשמר</li>
   </ul>
 </section>
 
-<style>
-.grid{display:grid;grid-template-columns:52px repeat(5,minmax(0,1fr));border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
-.grid div{border-top:1px solid var(--line);border-inline-start:1px solid var(--line);padding:6px 4px;min-height:34px;text-align:center}
-.grid .hd{font-weight:700;background:var(--soft);border-top:0}
-.grid .hr{color:var(--mute);border-inline-start:0}
-.grid .t{background:var(--taken);color:var(--taken-ink);font-weight:500;overflow-wrap:anywhere}
-.grid .mine{background:var(--acc);color:#fff}
-.legend{color:var(--mute);font-size:14px;margin-top:8px}
-#schedErr{color:var(--bad)}
-</style>
-<section>
-  <h2>מי שומר מתי</h2>
-  <p class="lead">כל שעה שמורה לאדם אחד בלבד, כדי שלא נבזבז הזמנות על אותה שעה. בחרו שעות פנויות.</p>
-  <div class="grid" id="grid" aria-label="טבלת השעות השמורות"></div>
-  <p class="legend" id="schedErr">טוען…</p>
-</section>
 
 <style>
 form{display:grid;gap:16px;margin-top:8px;max-width:640px}
@@ -75,7 +59,8 @@ button{font:inherit;font-weight:700;border:0;border-radius:10px;min-height:44px;
 #msg.err{display:block;background:light-dark(#fdecea,#3a1514);color:var(--bad)}
 </style>
 <section>
-  <h2>הרשמה</h2>
+  <h2 id="formTitle">הרשמה</h2>
+  <p class="hint" id="editNote" hidden>נרשמת כבר מהמכשיר הזה, אז הפרטים שלך כבר ממולאים. כדי לשנות שעות, להוסיף או להוריד זמן, משנים כאן ושומרים. צריך רק להקליד שוב את הסיסמה.</p>
   <form id="f" novalidate>
     <label>שם (יופיע בטבלה)
       <input id="name" maxlength="40" autocomplete="given-name" required>
@@ -131,7 +116,7 @@ button{font:inherit;font-weight:700;border:0;border-radius:10px;min-height:44px;
     <li><b>20 דקות</b>להגיע, אחרת החדר משתחרר</li>
     <li><b>2 אנשים</b>לפחות בחדר</li>
   </ul>
-  <p class="hint" style="margin-top:12px">כדי לשנות שעות או סיסמה, נרשמים שוב עם אותו מייל.</p>
+  <p class="hint" style="margin-top:12px"><b>לערוך את השמירה:</b> רוצים יותר או פחות זמן, יום אחר, או סיסמה חדשה? ממלאים את הטופס שוב עם אותו מייל ושומרים, וההרשמה מתעדכנת. השינוי חל מהשמירה הבאה. חדר שכבר נשמר לשבוע הקרוב אפשר לשנות ישירות באתר הספרייה.</p>
 </section>
 
 </main>
@@ -144,7 +129,6 @@ const DAYS = ['ראשון','שני','שלישי','רביעי','חמישי'];
 const HOURS = Array.from({length: 13}, (_, i) => 8 + i); // 8..20 start hours
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
-let schedule = [];
 
 async function rpc(name, body) {
   const r = await fetch(`${SB}/rest/v1/rpc/${name}`, {
@@ -158,32 +142,8 @@ async function rpc(name, body) {
   return data;
 }
 
-// ---- schedule table
-function drawGrid() {
-  const myName = $('name').value.trim();
-  let h = '<div class="hd hr"></div>' + DAYS.map(d => `<div class="hd">${d}</div>`).join('');
-  for (const hr of HOURS) {
-    h += `<div class="hr">${hr}:00</div>`;
-    for (let d = 0; d < 5; d++) {
-      const s = schedule.find(x => x.weekday === d && x.start_hour <= hr && hr < x.end_hour);
-      h += s ? `<div class="t${s.name === myName ? ' mine' : ''}">${esc(s.name)}</div>` : '<div></div>';
-    }
-  }
-  $('grid').innerHTML = h;
-}
-async function loadSchedule() {
-  try {
-    schedule = await rpc('get_schedule');
-    $('schedErr').textContent = schedule.length ? 'משבצת צבועה = שעה שמורה. השעה היא שעת ההתחלה.' : 'עוד אף אחד לא נרשם.';
-    $('schedErr').style.color = '';
-  } catch (e) {
-    $('schedErr').textContent = 'לא הצלחתי לטעון את הטבלה: ' + e.message;
-  }
-  drawGrid();
-}
-
 // ---- day/hour rows
-function slotRow() {
+function slotRow(v) {
   const div = document.createElement('div');
   div.className = 'row';
   div.innerHTML =
@@ -192,6 +152,7 @@ function slotRow() {
     `<label>עד<select class="e">${HOURS.map(h => h + 1).map(h => `<option value="${h}"${h === 14 ? ' selected' : ''}>${h}:00</option>`).join('')}</select></label>` +
     `<button type="button" class="x" aria-label="הסרת היום">×</button>`;
   div.querySelector('.x').addEventListener('click', () => { div.remove(); syncAdd(); });
+  if (v) { div.querySelector('.d').value = v.weekday; div.querySelector('.s').value = v.start; div.querySelector('.e').value = v.end; }
   $('slots').appendChild(div);
   syncAdd();
 }
@@ -200,8 +161,20 @@ function syncAdd() {
   $('addSlot').hidden = n >= 2;
   for (const x of $('slots').querySelectorAll('.x')) x.hidden = n < 2;
 }
-$('addSlot').addEventListener('click', slotRow);
-slotRow();
+$('addSlot').addEventListener('click', () => slotRow());
+
+// ---- edit mode: what this browser registered last time
+let saved = null;
+try { saved = JSON.parse(localStorage.getItem('roomReg') || 'null'); } catch (e) {}
+if (saved && saved.email) {
+  $('name').value = saved.name || ''; $('email').value = saved.email;
+  $('group').value = saved.group || 4; if (saved.end) $('end').value = saved.end;
+  (saved.slots && saved.slots.length ? saved.slots : [null]).forEach(slotRow);
+  $('formTitle').textContent = 'עריכת השמירה שלי';
+  $('editNote').hidden = false; $('submit').textContent = 'שמירת השינויים';
+} else {
+  slotRow();
+}
 
 // ---- notifications topic (kept in this browser so re-registering keeps the same one)
 let topic = null;
@@ -264,17 +237,15 @@ $('f').addEventListener('submit', async ev => {
     await rpc('register_member', {p_name: name, p_email: email, p_secret: secret, p_slots: slots,
       p_group: +$('group').value, p_end: $('end').value, p_topic: topic, p_active: !$('stop').checked});
     $('pw').value = '';
+    try { localStorage.setItem('roomReg', JSON.stringify({name, email, slots, group: +$('group').value, end: $('end').value})); } catch (e) {}
     show('ok', $('stop').checked ? 'עודכן: הבוט לא ישריין לך יותר.'
       : `נרשמת! ✅ מעכשיו, בכל שבוע ביום שבחרת, הבוט ישמור לך חדר לאותו יום בשבוע הבא. ודאו שנרשמתם באפליקציית ntfy לשם ${topic}, שם יגיעו ההתראות.`);
-    await loadSchedule();
   } catch (e) {
     show('err', friendly(e));
   } finally {
     $('submit').disabled = false;
   }
 });
-$('name').addEventListener('input', drawGrid);
-loadSchedule();
 }
 </script>
 </body>
