@@ -269,27 +269,29 @@ async ([url, headers, body, startMs, endMs, stepMs]) => {
 """
 
 
-def server_offset(page):
-    """Seconds to add to our clock to get the scheduler's clock (from its Date header ticks)."""
-    offsets, prev = [], None
-    for _ in range(24):
-        t0 = time.time()
-        try:
-            r = page.request.head(f"{BASE}/index.php", timeout=10000)
-            srv = email.utils.parsedate_to_datetime(r.headers.get("date")).timestamp()
-        except Exception:
-            continue
-        mid = (t0 + time.time()) / 2
-        if prev and srv > prev[1]:
-            offsets.append(srv - (prev[0] + mid) / 2)
-        prev = (mid, srv)
-        time.sleep(0.05)
-    if not offsets:
+def offset_from_answer(errors, t_answer):
+    """Seconds to add to our clock to get the library server's clock.
+    The 'too far in the future' answer names the latest bookable moment = server now + 7 days, e.g.
+    "...latest date and time that can be reserved is 12/23/2026 12:34:47 PM" (Hebrew: 23/12/2026 12:34:47)."""
+    t = json.dumps(errors, ensure_ascii=False)
+    m = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)?", t, re.I)
+    if not m:
         return 0.0
-    offsets.sort()
-    off = offsets[len(offsets) // 2]
-    log(f"scheduler clock offset {off:+.2f}s ({len(offsets)} ticks)")
-    return off if abs(off) < 120 else 0.0
+    a, b, y, hh, mm, ss, ampm = m.groups()
+    a, b, y, hh, mm, ss = int(a), int(b), int(y), int(hh), int(mm), int(ss)
+    if ampm:                      # English: month/day, 12-hour clock
+        month, day = a, b
+        hh = hh % 12 + (12 if ampm.upper() == "PM" else 0)
+    else:                         # Hebrew: day/month, 24-hour clock
+        day, month = a, b
+    try:
+        latest = dt.datetime(y, month, day, hh, mm, ss, tzinfo=IL)
+    except ValueError:
+        return 0.0
+    server_now = latest - dt.timedelta(days=7) + dt.timedelta(seconds=0.5)
+    off = server_now.timestamp() - t_answer
+    log(f"library clock offset {off:+.2f}s (from its answer)")
+    return off if abs(off) < 300 else 0.0
 
 
 def unwrap(j):
@@ -314,10 +316,9 @@ def classify(errors):
 
 def fast_submit(page, label, open_at, window_s=45):
     """Returns ("ok", ref) / ("taken"|"limit", text), or None to fall back to clicking."""
-    off = server_offset(page)
-    t_open = open_at.timestamp() - off            # the opening moment, on our clock
-    while time.time() < t_open - 5:
-        time.sleep(min(1, t_open - 5 - time.time()))
+    t_click = open_at.timestamp() - 4             # first (recording) click: ~4 s before the opening
+    while time.time() < t_click:
+        time.sleep(min(1, max(0.0, t_click - time.time())))
     try:
         # the save call is POST .../Web/api/reservation.php?action=create (or update)
         with page.expect_response(lambda r: r.request.method == "POST" and "api/reservation.php" in r.url
@@ -325,6 +326,7 @@ def fast_submit(page, label, open_at, window_s=45):
                                   timeout=20000) as info:
             click_button(page, label)
         resp = info.value
+        t_answer = time.time()
         raw = resp.json()
         log("fast path: answer keys " + (", ".join(raw.keys()) if isinstance(raw, dict) else type(raw).__name__))
         j = unwrap(raw)
@@ -352,10 +354,11 @@ def fast_submit(page, label, open_at, window_s=45):
     log(f"fast path: first click answered {first}: {short(json.dumps(j.get('errors'), ensure_ascii=False))}")
     if first in ("taken", "limit"):
         return first, short(json.dumps(j.get("errors"), ensure_ascii=False))
+    t_open = open_at.timestamp() - offset_from_answer(j.get("errors"), t_answer)  # opening, on our clock
     req = resp.request
     headers = {k: v for k, v in req.headers.items() if k.lower() not in SKIP_HEADERS and not k.startswith(":")}
     r = page.evaluate(BURST_JS, [req.url, headers, req.post_data,
-                                 (t_open - 1.5) * 1000, (t_open + window_s) * 1000, 40])
+                                 (t_open - 1.0) * 1000, (t_open + window_s) * 1000, 40])
     if r.get("result"):
         late = (r["firstOkAt"] / 1000 - t_open) if r.get("firstOkAt") else 0
         log(f"fast path: booked after {r['n']} tries, request sent {late:+.3f}s from the opening")
