@@ -3,7 +3,7 @@ name: Book library study room
 on:
   schedule:
     # Three times an hour (:05, :25, :45 UTC), Sunday-Thursday. The script itself decides if a booking is due
-    # (today's first opening is within ~75 minutes); otherwise the run ends in seconds.
+    # for the owner or any friend who signed up on the website; otherwise the run ends in seconds.
     - cron: "5,25,45 5-17 * * 0-4"
   workflow_dispatch:
     inputs:
@@ -18,6 +18,9 @@ on:
         default: ""
       extend_to:
         description: "With extend_ref: new end hour, e.g. 14"
+        default: ""
+      only:
+        description: "Only this person: owner, or a friend's email. Empty = everyone"
         default: ""
 
 concurrency:
@@ -37,6 +40,8 @@ jobs:
       FORCE_WEEKDAY: ${{ github.event.inputs.force_weekday }}
       EXTEND_REF: ${{ github.event.inputs.extend_ref }}
       EXTEND_TO: ${{ github.event.inputs.extend_to }}
+      ONLY: ${{ github.event.inputs.only }}
+      BOT_KEY: ${{ secrets.BOT_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -46,7 +51,9 @@ jobs:
 
       - name: Is a booking due now?
         id: check
-        run: python book.py --check
+        run: |
+          pip install -q cryptography==43.0.3
+          python multi.py --check
 
       - name: Install browser
         if: steps.check.outputs.due == 'true'
@@ -56,7 +63,7 @@ jobs:
 
       - name: Book
         if: steps.check.outputs.due == 'true'
-        run: python book.py
+        run: python multi.py
 
       - name: Save screenshot on error
         if: failure()

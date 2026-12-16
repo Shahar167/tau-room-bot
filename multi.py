@@ -1,0 +1,236 @@
+"""
+Runs the booking bot for the owner (config.json + TAU_* secrets) and for every friend who
+signed up on the website (docs/index.html -> Supabase table `members`).
+
+  python multi.py --check   -> is anyone's booking due soon? (writes due=true/false for the workflow)
+  python multi.py           -> start one book.py process per person whose slot opens soon,
+                               keep checking for more until every process has finished.
+
+Friends' passwords are encrypted in their browser with the bot's public key (ECDH P-256 +
+HKDF-SHA256 + AES-GCM). The matching private key, and the token that lets the bot read the
+member list, are both derived from the BOT_KEY secret, which only exists in GitHub Secrets.
+"""
+
+import base64
+import datetime as dt
+import hashlib
+import hmac
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from zoneinfo import ZoneInfo
+
+IL = ZoneInfo("Asia/Jerusalem")
+SB_URL = "https://ptuwxpxpxccbjrkcsjcu.supabase.co"
+SB_KEY = "sb_publishable_UHFitBeagw-oLZwp5fHDdw_sZsH0ALg"  # public key, safe to publish
+WINDOW_MIN = 170        # start up to ~3h before the first opening (GitHub's cron is unreliable)
+BUDGET_MIN = 340        # the job's timeout is 350 minutes
+HERE = os.path.dirname(os.path.abspath(__file__))
+P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+HKDF_INFO = b"tau-room-bot v1"
+
+
+def log(msg):
+    print(f"[{dt.datetime.now(IL).strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def b64u(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def unb64(s):
+    s = s.replace("-", "+").replace("_", "/")
+    return base64.b64decode(s + "=" * (-len(s) % 4))
+
+
+# ---------------------------------------------------------------- keys and crypto
+def bot_keys():
+    """(token, private_key, public_jwk) derived from BOT_KEY, or None if it isn't set."""
+    master = os.environ.get("BOT_KEY", "").strip()
+    if len(master) < 16:
+        return None
+    from cryptography.hazmat.primitives.asymmetric import ec
+    m = master.encode()
+    token = hmac.new(m, b"tau-room-bot/token", hashlib.sha256).hexdigest()
+    d = int.from_bytes(hmac.new(m, b"tau-room-bot/ecdh", hashlib.sha256).digest(), "big") % (P256_N - 1) + 1
+    priv = ec.derive_private_key(d, ec.SECP256R1())
+    nums = priv.public_key().public_numbers()
+    jwk = {"kty": "EC", "crv": "P-256",
+           "x": b64u(nums.x.to_bytes(32, "big")), "y": b64u(nums.y.to_bytes(32, "big"))}
+    return token, priv, jwk
+
+
+def decrypt_password(priv, secret):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    epk = secret["epk"]
+    peer = ec.EllipticCurvePublicNumbers(int.from_bytes(unb64(epk["x"]), "big"),
+                                         int.from_bytes(unb64(epk["y"]), "big"),
+                                         ec.SECP256R1()).public_key()
+    shared = priv.exchange(ec.ECDH(), peer)
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"\0" * 32, info=HKDF_INFO).derive(shared)
+    return AESGCM(key).decrypt(unb64(secret["iv"]), unb64(secret["ct"]), None).decode("utf-8")
+
+
+# ---------------------------------------------------------------- Supabase
+def rpc(name, payload):
+    req = urllib.request.Request(
+        f"{SB_URL}/rest/v1/rpc/{name}", data=json.dumps(payload).encode(), method="POST",
+        headers={"apikey": SB_KEY, "Authorization": f"Bearer {SB_KEY}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read() or b"null")
+
+
+def load_members():
+    """Friends from the website. Empty list if BOT_KEY is missing or anything fails."""
+    keys = bot_keys()
+    if not keys:
+        log("BOT_KEY not set - friends are skipped (owner only)")
+        return []
+    token, priv, jwk = keys
+    try:
+        if not rpc("bot_claim", {"p_token": token, "p_public_key": jwk}):
+            log("WARNING: BOT_KEY does not match the one the database knows - friends are skipped")
+            return []
+        rows = rpc("bot_members", {"p_token": token}) or []
+    except Exception as e:
+        log(f"WARNING: could not read friends from the database: {e}")
+        return []
+    people = []
+    for r in rows:
+        person = {"key": r["email"], "name": r["name"], "email": r["email"], "topic": r["ntfy_topic"],
+                  "cfg": {"group_size": r["group_size"], "end_date": r["end_date"], "slots": r["slots"]}}
+        try:
+            person["password"] = decrypt_password(priv, r["secret"])
+            print(f"::add-mask::{person['password']}", flush=True)  # never show it in the log
+        except Exception as e:
+            log(f"cannot decrypt the password of {r['name']}: {e}")
+            person["error"] = "decrypt"
+        people.append(person)
+    return people
+
+
+def owner():
+    with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
+        cfg = json.load(f)
+    return {"key": "owner", "name": "owner", "cfg": cfg}
+
+
+# ---------------------------------------------------------------- scheduling
+def sunday_weekday(d):
+    return (d.weekday() + 1) % 7
+
+
+def todays_slot(cfg, now):
+    forced = os.environ.get("FORCE_WEEKDAY", "").strip()
+    wd = int(forced) if forced else sunday_weekday(now.date())
+    slot = next((s for s in cfg["slots"] if int(s["weekday"]) == wd), None)
+    if not slot:
+        return None
+    if now.date() + dt.timedelta(days=7) > dt.date.fromisoformat(str(cfg["end_date"])):
+        return None
+    return slot
+
+
+def is_due(cfg, now):
+    slot = todays_slot(cfg, now)
+    if not slot:
+        return False
+    if os.environ.get("FORCE_WEEKDAY", "").strip():
+        return True
+    first_open = dt.datetime.combine(now.date(), dt.time(int(slot["start"]) + 1, 0), IL)
+    delta = (first_open - now).total_seconds() / 60
+    return -10 < delta <= WINDOW_MIN
+
+
+def finishes_at(cfg, now):
+    slot = todays_slot(cfg, now)
+    return dt.datetime.combine(now.date(), dt.time(int(slot["end"]), 5), IL)
+
+
+def selected(people):
+    only = os.environ.get("ONLY", "").strip().lower()
+    if not only or only == "all":
+        return people
+    return [p for p in people if p["key"].lower() == only]
+
+
+def notify(topic, msg):
+    try:
+        urllib.request.urlopen(urllib.request.Request(
+            f"https://ntfy.sh/{topic}", data=msg.encode("utf-8"), method="POST",
+            headers={"Title": "Library room bot"}), timeout=15)
+    except Exception as e:
+        log(f"ntfy failed: {e}")
+
+
+def start(person):
+    env = dict(os.environ)
+    env.pop("BOT_KEY", None)
+    if person["key"] != "owner":
+        env.update({"TAU_EMAIL": person["email"], "TAU_PASSWORD": person["password"],
+                    "NTFY_TOPIC": person["topic"], "CONFIG_JSON": json.dumps(person["cfg"])})
+        env.pop("EXTEND_REF", None)
+    log(f"starting the booking for {person['name']}")
+    return subprocess.Popen([sys.executable, os.path.join(HERE, "book.py")], env=env)
+
+
+# ---------------------------------------------------------------- entry points
+def check():
+    now = dt.datetime.now(IL)
+    if os.environ.get("EXTEND_REF", "").strip():
+        due = True
+    else:
+        people = selected([owner()] + load_members())
+        due_people = [p["name"] for p in people if is_due(p["cfg"], now)]
+        log(f"due now: {due_people or 'nobody'}")
+        due = bool(due_people)
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as f:
+            f.write(f"due={'true' if due else 'false'}\n")
+
+
+def run():
+    if os.environ.get("EXTEND_REF", "").strip():  # manual "extend this reservation" run, owner only
+        return subprocess.call([sys.executable, os.path.join(HERE, "book.py")])
+    began = dt.datetime.now(IL)
+    budget_end = began + dt.timedelta(minutes=BUDGET_MIN)
+    running, done, codes = {}, set(), []
+    people, loaded_at = [], None
+    while True:
+        now = dt.datetime.now(IL)
+        if loaded_at is None or (now - loaded_at).total_seconds() > 600:
+            people, loaded_at = selected([owner()] + load_members()), now
+        for p in people:
+            if p["key"] in running or p["key"] in done or not is_due(p["cfg"], now):
+                continue
+            if finishes_at(p["cfg"], now) > budget_end:
+                continue  # would outlive this job; a later run picks it up
+            if p.get("error") == "decrypt":
+                notify(p["topic"], "❌ לא הצלחתי לפענח את הסיסמה שלך. תירשם שוב באתר עם הסיסמה של אתר הספרייה.")
+                done.add(p["key"])
+                continue
+            running[p["key"]] = start(p)
+        for k, proc in list(running.items()):
+            if proc.poll() is not None:
+                codes.append(proc.returncode)
+                done.add(k)
+                del running[k]
+        if not running:
+            break
+        time.sleep(30)
+    log(f"finished: {len(codes)} booking(s), exit codes {codes}")
+    return 0 if all(c == 0 for c in codes) else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--check":
+        check()
+        sys.exit(0)
+    sys.exit(run())

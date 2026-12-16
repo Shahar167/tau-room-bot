@@ -294,9 +294,16 @@ def try_extend(page, ref, new_end, open_at, dry):
 
 
 # ---------------------------------------------------------------- main
-def main():
+def load_config():
+    """config.json, or the CONFIG_JSON environment variable (set by multi.py for friends)."""
+    if os.environ.get("CONFIG_JSON", "").strip():
+        return json.loads(os.environ["CONFIG_JSON"])
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"), encoding="utf-8") as f:
-        cfg = json.load(f)
+        return json.load(f)
+
+
+def main():
+    cfg = load_config()
     dry = os.environ.get("DRY_RUN") == "1"
     now = dt.datetime.now(IL)
     today = now.date()
@@ -439,8 +446,7 @@ def extend_only():
 
 def check_due():
     """Cheap pre-check run every hour: is today's first opening within the next ~75 minutes?"""
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"), encoding="utf-8") as f:
-        cfg = json.load(f)
+    cfg = load_config()
     now = dt.datetime.now(IL)
     forced = os.environ.get("FORCE_WEEKDAY", "").strip()
     wd = int(forced) if forced else sunday_weekday(now.date())

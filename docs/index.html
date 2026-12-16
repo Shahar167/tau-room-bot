@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>שריון חדרי לימוד בספרייה</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1419);--ink:light-dark(#10151c,#eef2f6);--mute:light-dark(#5b6673,#9aa6b2);--line:light-dark(#dfe4ea,#2a333d);--acc:#1f5eff;--acc-ink:#fff;--soft:light-dark(#eef3ff,#16213a);--taken:light-dark(#ffe2a8,#5a4413);--taken-ink:light-dark(#4a3300,#ffe2a8);--bad:light-dark(#c62828,#ff8a80);--good:light-dark(#1b7f3b,#7ddc98)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Rubik,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1000px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:clamp(30px,6vw,46px);line-height:1.05;margin:8px 0 10px;font-weight:800}
+h2{font-size:24px;margin:40px 0 12px}
+p{margin:0 0 12px;max-width:70ch}
+.lead{color:var(--mute);font-size:17px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+.hero{background:var(--acc);color:var(--acc-ink);border-radius:18px;padding:28px 22px;margin:0 -4px}
+.hero .lead{color:#dfe7ff}
+.steps{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;padding:0;list-style:none}
+.steps li{background:rgba(255,255,255,.14);border-radius:10px;padding:8px 12px;font-size:15px}
+</style>
+<section class="hero">
+  <h1>שריון חדרי לימוד בספרייה</h1>
+  <p class="lead">נרשמים פעם אחת, והבוט שומר לך חדר בספריית מדעים מדויקים בשנייה שהוא נפתח להזמנה, שבוע מראש, ומאריך כל שעה. לא צריך מחשב דולק.</p>
+  <ul class="steps">
+    <li>בוחרים יום ושעות שאף אחד לא תפס</li>
+    <li>מתקינים התראות בטלפון</li>
+    <li>מקבלים ✅ כשהחדר נשמר</li>
+  </ul>
+</section>
+
+<style>
+.grid{display:grid;grid-template-columns:52px repeat(5,minmax(0,1fr));border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
+.grid div{border-top:1px solid var(--line);border-inline-start:1px solid var(--line);padding:6px 4px;min-height:34px;text-align:center}
+.grid .hd{font-weight:700;background:var(--soft);border-top:0}
+.grid .hr{color:var(--mute);border-inline-start:0}
+.grid .t{background:var(--taken);color:var(--taken-ink);font-weight:500;overflow-wrap:anywhere}
+.grid .mine{background:var(--acc);color:#fff}
+.legend{color:var(--mute);font-size:14px;margin-top:8px}
+#schedErr{color:var(--bad)}
+</style>
+<section>
+  <h2>מי שומר מתי</h2>
+  <p class="lead">כל שעה שמורה לאדם אחד בלבד, כדי שלא נבזבז הזמנות על אותה שעה. בחרו שעות פנויות.</p>
+  <div class="grid" id="grid" aria-label="טבלת השעות השמורות"></div>
+  <p class="legend" id="schedErr">טוען…</p>
+</section>
+
+<style>
+form{display:grid;gap:16px;margin-top:8px;max-width:640px}
+label{display:grid;gap:6px;font-weight:500}
+input,select{font:inherit;font-size:16px;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-height:44px;width:100%}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.hint{font-weight:400;color:var(--mute);font-size:14px}
+.row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) 44px;gap:8px;align-items:end}
+.slot-head{display:flex;justify-content:space-between;align-items:center}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;min-height:44px;padding:0 18px;cursor:pointer}
+.primary{background:var(--acc);color:#fff;font-size:17px}
+.ghost{background:var(--soft);color:var(--ink)}
+.x{background:transparent;color:var(--mute);font-size:22px;padding:0}
+.topic{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.topic code{background:var(--soft);padding:8px 10px;border-radius:8px;font-size:15px}
+.check{display:flex;gap:10px;align-items:center;font-weight:400}
+.check input{width:22px;min-height:22px}
+#msg{border-radius:12px;padding:14px 16px;display:none}
+#msg.ok{display:block;background:light-dark(#e7f6ec,#12301d);color:var(--good)}
+#msg.err{display:block;background:light-dark(#fdecea,#3a1514);color:var(--bad)}
+</style>
+<section>
+  <h2>הרשמה</h2>
+  <form id="f" novalidate>
+    <label>שם (יופיע בטבלה)
+      <input id="name" maxlength="40" autocomplete="given-name" required>
+    </label>
+    <label>המייל שאיתו נכנסים לאתר הספרייה
+      <input id="email" type="email" autocomplete="username" dir="ltr" required>
+    </label>
+    <label>הסיסמה לאתר הספרייה (schedule.tau.ac.il)
+      <input id="pw" type="password" autocomplete="current-password" dir="ltr" required>
+      <span class="hint">הסיסמה מוצפנת כבר בדפדפן שלך ונשמרת רק מוצפנת. רק הבוט מפענח אותה, כדי להתחבר בשמך ולשמור חדר.</span>
+    </label>
+
+    <div>
+      <div class="slot-head"><strong>ימים ושעות</strong><span class="hint">עד 2 ימים, עד 3 שעות ביום (כללי הספרייה)</span></div>
+      <div id="slots" style="display:grid;gap:8px;margin-top:8px"></div>
+      <button type="button" class="ghost" id="addSlot" style="margin-top:8px">+ יום נוסף</button>
+    </div>
+
+    <label>כמה אנשים בקבוצה
+      <select id="group"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select>
+      <span class="hint">2–4: חדרים קטנים קודם, ואם אין, חדר ל-5–6. 5–6: רק חדרים גדולים.</span>
+    </label>
+
+    <label>לשריין עד תאריך
+      <input id="end" type="date" value="2027-01-31" required>
+    </label>
+
+    <div>
+      <strong>התראות לטלפון</strong>
+      <p class="hint" style="margin:4px 0 8px">מתקינים את האפליקציה ntfy (חינם, Android ו-iPhone), לוחצים + ונרשמים לשם הזה:</p>
+      <div class="topic"><code id="topic" dir="ltr"></code><button type="button" class="ghost" id="copy">העתקה</button>
+      <a id="topicLink" href="#" target="_blank" rel="noopener">או פתיחה בדפדפן</a></div>
+    </div>
+
+    <label class="check"><input type="checkbox" id="stop"> להפסיק לשריין לי (ההרשמה נשארת, הבוט לא יזמין)</label>
+
+    <button class="primary" id="submit">הרשמה</button>
+    <div id="msg" role="status"></div>
+  </form>
+</section>
+
+<style>
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;padding:0;list-style:none}
+.rules li{border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.rules b{display:block;font-size:20px}
+</style>
+<section>
+  <h2>איך זה עובד</h2>
+  <p>חדר בספרייה נפתח להזמנה שבוע מראש, לפי שעת הסיום שלו: השעה 12:00–13:00 של יום רביעי הבא נפתחת היום ב-13:00. הבוט שומר את השעה הראשונה בשנייה שהיא נפתחת, ואז מאריך את אותה הזמנה בכל שעה עד שעת הסיום שבחרת. רבע שעה לפני כל ניסיון תקבל "הכל תקין", ואחרי ✅ או ❌.</p>
+  <ul class="rules">
+    <li><b>2 הזמנות</b>בשבוע לכל אדם</li>
+    <li><b>3 שעות</b>לכל היותר ביום</li>
+    <li><b>20 דקות</b>להגיע, אחרת החדר משתחרר</li>
+    <li><b>2 אנשים</b>לפחות בחדר</li>
+  </ul>
+  <p class="hint" style="margin-top:12px">כדי לשנות שעות או סיסמה, נרשמים שוב עם אותו מייל.</p>
+</section>
+
+</main>
+
+<script>
+{
+const SB = 'https://ptuwxpxpxccbjrkcsjcu.supabase.co';
+const KEY = 'sb_publishable_UHFitBeagw-oLZwp5fHDdw_sZsH0ALg';
+const DAYS = ['ראשון','שני','שלישי','רביעי','חמישי'];
+const HOURS = Array.from({length: 13}, (_, i) => 8 + i); // 8..20 start hours
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+let schedule = [];
+
+async function rpc(name, body) {
+  const r = await fetch(`${SB}/rest/v1/rpc/${name}`, {
+    method: 'POST',
+    headers: {apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json'},
+    body: JSON.stringify(body || {})
+  });
+  const txt = await r.text();
+  const data = txt ? JSON.parse(txt) : null;
+  if (!r.ok) throw new Error((data && data.message) || r.statusText);
+  return data;
+}
+
+// ---- schedule table
+function drawGrid() {
+  const myName = $('name').value.trim();
+  let h = '<div class="hd hr"></div>' + DAYS.map(d => `<div class="hd">${d}</div>`).join('');
+  for (const hr of HOURS) {
+    h += `<div class="hr">${hr}:00</div>`;
+    for (let d = 0; d < 5; d++) {
+      const s = schedule.find(x => x.weekday === d && x.start_hour <= hr && hr < x.end_hour);
+      h += s ? `<div class="t${s.name === myName ? ' mine' : ''}">${esc(s.name)}</div>` : '<div></div>';
+    }
+  }
+  $('grid').innerHTML = h;
+}
+async function loadSchedule() {
+  try {
+    schedule = await rpc('get_schedule');
+    $('schedErr').textContent = schedule.length ? 'משבצת צבועה = שעה שמורה. השעה היא שעת ההתחלה.' : 'עוד אף אחד לא נרשם.';
+    $('schedErr').style.color = '';
+  } catch (e) {
+    $('schedErr').textContent = 'לא הצלחתי לטעון את הטבלה: ' + e.message;
+  }
+  drawGrid();
+}
+
+// ---- day/hour rows
+function slotRow() {
+  const div = document.createElement('div');
+  div.className = 'row';
+  div.innerHTML =
+    `<label>יום<select class="d">${DAYS.map((d, i) => `<option value="${i}">${d}</option>`).join('')}</select></label>` +
+    `<label>מ-<select class="s">${HOURS.map(h => `<option value="${h}"${h === 12 ? ' selected' : ''}>${h}:00</option>`).join('')}</select></label>` +
+    `<label>עד<select class="e">${HOURS.map(h => h + 1).map(h => `<option value="${h}"${h === 14 ? ' selected' : ''}>${h}:00</option>`).join('')}</select></label>` +
+    `<button type="button" class="x" aria-label="הסרת היום">×</button>`;
+  div.querySelector('.x').addEventListener('click', () => { div.remove(); syncAdd(); });
+  $('slots').appendChild(div);
+  syncAdd();
+}
+function syncAdd() {
+  const n = $('slots').children.length;
+  $('addSlot').hidden = n >= 2;
+  for (const x of $('slots').querySelectorAll('.x')) x.hidden = n < 2;
+}
+$('addSlot').addEventListener('click', slotRow);
+slotRow();
+
+// ---- notifications topic (kept in this browser so re-registering keeps the same one)
+let topic = null;
+try { topic = localStorage.getItem('roomTopic'); } catch (e) {}
+if (!topic) {
+  const a = crypto.getRandomValues(new Uint8Array(9));
+  topic = 'tau-room-' + Array.from(a, b => (b % 36).toString(36)).join('');
+  try { localStorage.setItem('roomTopic', topic); } catch (e) {}
+}
+$('topic').textContent = topic;
+$('topicLink').href = 'https://ntfy.sh/' + topic;
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(topic); $('copy').textContent = 'הועתק'; } catch (e) { $('copy').textContent = 'סמנו והעתיקו ידנית'; }
+});
+
+// ---- encryption: ECDH P-256 with the bot's public key, HKDF-SHA256, AES-GCM
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function encrypt(password, jwk) {
+  const s = crypto.subtle;
+  const pub = await s.importKey('jwk', {kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y}, {name: 'ECDH', namedCurve: 'P-256'}, false, []);
+  const eph = await s.generateKey({name: 'ECDH', namedCurve: 'P-256'}, true, ['deriveBits']);
+  const bits = await s.deriveBits({name: 'ECDH', public: pub}, eph.privateKey, 256);
+  const hk = await s.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  const key = await s.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: new TextEncoder().encode('tau-room-bot v1')},
+                                hk, {name: 'AES-GCM', length: 256}, false, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await s.encrypt({name: 'AES-GCM', iv}, key, new TextEncoder().encode(password));
+  const e = await s.exportKey('jwk', eph.publicKey);
+  return {epk: {x: e.x, y: e.y}, iv: b64u(iv), ct: b64u(ct)};
+}
+
+// ---- submit
+function show(kind, text) { const m = $('msg'); m.className = kind; m.textContent = text; }
+function friendly(err) {
+  const t = err.message || '';
+  const m = t.match(/TAKEN:(.*):(\d):(\d+)-(\d+)/);
+  if (m) return `ביום ${DAYS[+m[2]]} השעות ${m[3]}:00–${m[4]}:00 חופפות לשעות של ${m[1]}. בחרו שעות אחרות (הטבלה למעלה מראה מה פנוי).`;
+  if (t.includes('owner email')) return 'המייל הזה שייך למנהל הבוט, והוא מוגדר אצלו בנפרד.';
+  if (t.includes('bad email')) return 'המייל לא נראה תקין.';
+  if (t.includes('one slot per day')) return 'אפשר לבחור כל יום פעם אחת בלבד.';
+  if (t.includes('bad slot')) return 'השעות לא תקינות: עד 3 שעות ביום, בין 8:00 ל-21:00.';
+  if (t.includes('bad end date')) return 'תאריך הסיום צריך להיות בעתיד, עד שנה קדימה.';
+  return 'משהו השתבש: ' + t;
+}
+$('f').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const name = $('name').value.trim(), email = $('email').value.trim(), pw = $('pw').value;
+  if (!name || !email || !pw) return show('err', 'צריך למלא שם, מייל וסיסמה.');
+  const slots = [...$('slots').children].map(r => ({weekday: +r.querySelector('.d').value, start: +r.querySelector('.s').value, end: +r.querySelector('.e').value}));
+  for (const s of slots) {
+    if (s.end <= s.start) return show('err', `ביום ${DAYS[s.weekday]} שעת הסיום צריכה להיות אחרי שעת ההתחלה.`);
+    if (s.end - s.start > 3) return show('err', `ביום ${DAYS[s.weekday]} בחרת יותר מ-3 שעות. הספרייה מרשה עד 3 שעות ביום.`);
+  }
+  if (new Set(slots.map(s => s.weekday)).size !== slots.length) return show('err', 'בחרת את אותו יום פעמיים.');
+  $('submit').disabled = true; show('ok', 'שומר…');
+  try {
+    const jwk = await rpc('get_public_key');
+    if (!jwk) throw new Error('המערכת עוד לא מוכנה (הבוט לא רץ פעם ראשונה). נסו שוב בעוד שעה.');
+    const secret = await encrypt(pw, jwk);
+    await rpc('register_member', {p_name: name, p_email: email, p_secret: secret, p_slots: slots,
+      p_group: +$('group').value, p_end: $('end').value, p_topic: topic, p_active: !$('stop').checked});
+    $('pw').value = '';
+    show('ok', $('stop').checked ? 'עודכן: הבוט לא ישריין לך יותר.'
+      : `נרשמת! ✅ מעכשיו, בכל שבוע ביום שבחרת, הבוט ישמור לך חדר לאותו יום בשבוע הבא. ודאו שנרשמתם באפליקציית ntfy לשם ${topic}, שם יגיעו ההתראות.`);
+    await loadSchedule();
+  } catch (e) {
+    show('err', friendly(e));
+  } finally {
+    $('submit').disabled = false;
+  }
+});
+$('name').addEventListener('input', drawGrid);
+loadSchedule();
+}
+</script>
+</body>
+</html>
