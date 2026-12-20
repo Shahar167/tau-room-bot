@@ -45,6 +45,7 @@ select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:
   <div id="mine"></div>
   <p style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
     <button type="button" class="ghost" id="addMine">+ יום נוסף</button>
+    <label>ספרייה <select id="mLib"><option value="scilib">מדעים מדויקים</option><option value="cenlib">מרכזית</option><option value="soclib">מדעי החברה</option><option value="medlib">מדעי החיים ורפואה</option></select></label>
     <label>אנשים <select id="mGroup"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
     <label>עד <input id="mEnd" type="date" style="width:auto"></label>
     <label><input type="checkbox" id="mStop" style="width:auto;min-height:0"> להפסיק לשריין לי</label>
@@ -52,7 +53,7 @@ select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:
   <p><button type="button" id="saveMine">שמירת השעות שלי</button> <span id="mineMsg" role="status"></span></p>
   <h2>כל הנרשמים</h2>
   <div class="wrap"><table>
-    <thead><tr><th>שם</th><th>ימים ושעות</th><th>אנשים</th><th>עד</th><th>מצב</th></tr></thead>
+    <thead><tr><th>שם</th><th>ספרייה</th><th>ימים ושעות</th><th>אנשים</th><th>עד</th><th>מצב</th></tr></thead>
     <tbody id="rows"></tbody>
   </table></div>
   <h2>לפי ימים</h2>
@@ -80,7 +81,8 @@ function render(list){
     const slots = (m.slots||[]).slice().sort((a,b)=>a.weekday-b.weekday)
       .map(s => `${DAYS[s.weekday]} ${s.start}:00-${s.end}:00`).join('<br>');
     const end = m.end_date ? m.end_date.split('-').reverse().join('.') : '';
-    return `<tr class="${m.active?'':'off'}"><td>${esc(m.name)}${m.is_owner?'<span class="tag">אתה</span>':''}</td>
+    const LIBN = {scilib:'מדעים מדויקים', cenlib:'מרכזית', soclib:'מדעי החברה', medlib:'מדעי החיים'};
+    return `<tr class="${m.active?'':'off'}"><td>${esc(m.name)}${m.is_owner?'<span class="tag">אתה</span>':''}</td><td>${LIBN[m.library]||'מדעים מדויקים'}</td>
       <td class="num">${slots}</td><td class="num">${esc(m.group_size)}</td><td class="num">${end}</td>
       <td>${m.active?'פעיל':'מושבת'}</td></tr>`;
   }).join('');
@@ -98,6 +100,7 @@ function render(list){
   const me = list.find(m => m.is_owner);
   if (me) {
     $('mine').innerHTML = ''; (me.slots || []).forEach(mineRow);
+    $('mLib').value = me.library || 'scilib';
     $('mGroup').value = me.group_size; $('mEnd').value = me.end_date; $('mStop').checked = !me.active;
   }
   $('login').hidden = true; $('out').hidden = false;
@@ -127,7 +130,7 @@ $('saveMine').addEventListener('click', async () => {
   key = key || $('key').value.trim();
   const r = await fetch(`${SB}/rest/v1/rpc/owner_update`, {method:'POST',
     headers:{'Content-Type':'application/json', apikey:KEY, Authorization:`Bearer ${KEY}`},
-    body: JSON.stringify({p_key:key, p_slots:slots, p_group:+$('mGroup').value, p_end:$('mEnd').value, p_active:!$('mStop').checked})});
+    body: JSON.stringify({p_key:key, p_slots:slots, p_group:+$('mGroup').value, p_end:$('mEnd').value, p_active:!$('mStop').checked, p_library:$('mLib').value})});
   if (r.ok) { $('mineMsg').textContent = '✅ נשמר. חל מהשמירה הבאה.'; start(key); }
   else { const j = await r.json().catch(()=>({})); $('mineMsg').textContent = 'לא נשמר: ' + (j.message || r.status); }
 });

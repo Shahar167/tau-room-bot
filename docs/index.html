@@ -92,9 +92,19 @@ button{font:inherit;font-weight:700;border:0;border-radius:10px;min-height:44px;
     <label>המייל שאיתו נכנסים לאתר הספרייה
       <input id="email" type="email" autocomplete="username" dir="ltr" required>
     </label>
-    <label>הסיסמה לאתר הספרייה (schedule.tau.ac.il)
+    <label>הסיסמה לאתר הזמנת החדרים של הספרייה שבחרתם (schedule.tau.ac.il)
       <input id="pw" type="password" autocomplete="current-password" dir="ltr" required>
       <span class="hint">הסיסמה מוצפנת כבר בדפדפן שלך ונשמרת רק מוצפנת. רק הבוט מפענח אותה, כדי להתחבר בשמך ולשמור חדר.</span>
+    </label>
+
+    <label>באיזו ספרייה
+      <select id="library">
+        <option value="scilib">הספרייה למדעים מדויקים והנדסה (נוימן)</option>
+        <option value="cenlib">הספרייה המרכזית (סוראסקי)</option>
+        <option value="soclib">הספרייה למדעי החברה, ניהול וחינוך (ברנדר-מוס)</option>
+        <option value="medlib">הספרייה למדעי החיים ולרפואה (גיטר-סמולרז)</option>
+      </select>
+      <span class="hint" id="libNote"></span>
     </label>
 
     <div>
@@ -156,6 +166,13 @@ button{font:inherit;font-weight:700;border:0;border-radius:10px;min-height:44px;
 const SB = 'https://ptuwxpxpxccbjrkcsjcu.supabase.co';
 const KEY = 'sb_publishable_UHFitBeagw-oLZwp5fHDdw_sZsH0ALg';
 const DAYS = ['ראשון','שני','שלישי','רביעי','חמישי'];
+const LIB_NOTES = {
+  scilib: 'חדר נפתח להזמנה שבוע מראש. עד 3 שעות ביום ו-2 הזמנות בשבוע.',
+  cenlib: 'חדרים ל-4 ול-5 אנשים. לפי אתר הספרייה, ההזמנה מיועדת לסטודנטים של מדעי הרוח והאמנויות.',
+  soclib: 'לפי אתר הספרייה: רק לסטודנטים של מדעי החברה, ניהול וחינוך, ועד 3 שעות בשבוע. שבוע מראש.',
+  medlib: 'לפי אתר הספרייה: לסטודנטים של מדעי החיים ורפואה. נפתח רק 3 ימים מראש, עד 4 שעות ביום ו-6 בשבוע. חדרים 202, 203, 205, 211 רק לקבוצה של 4 ומעלה.'
+};
+function libNote() { $('libNote').textContent = LIB_NOTES[$('library').value] || ''; }
 const HOURS = Array.from({length: 13}, (_, i) => 8 + i); // 8..20 start hours
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
@@ -193,12 +210,15 @@ function syncAdd() {
 }
 $('addSlot').addEventListener('click', () => slotRow());
 
+$('library').addEventListener('change', libNote);
+
 // ---- edit mode: what this browser registered last time
 let saved = null;
 try { saved = JSON.parse(localStorage.getItem('roomReg') || 'null'); } catch (e) {}
 if (saved && saved.email) {
   $('name').value = saved.name || ''; $('email').value = saved.email;
   $('group').value = saved.group || 4; if (saved.end) $('end').value = saved.end;
+  if (saved.library) $('library').value = saved.library;
   (saved.slots && saved.slots.length ? saved.slots : [null]).forEach(slotRow);
   $('formTitle').textContent = 'עריכת השמירה שלי';
   $('editNote').hidden = false; $('submit').textContent = 'שמירת השינויים';
@@ -214,6 +234,7 @@ $('goNew').addEventListener('click', () => {
   $('editNote').hidden = true; setTopicMode(false);
   for (const id of ['name','email','pw']) $(id).value = '';
   $('stop').checked = false; $('group').value = 4; $('end').value = '2027-01-31';
+  $('library').value = 'scilib'; libNote();
   $('slots').innerHTML = ''; slotRow();
 });
 $('loadMine').addEventListener('click', async () => {
@@ -225,6 +246,7 @@ $('loadMine').addEventListener('click', async () => {
     if (!r) { $('editMsg').textContent = 'לא מצאתי הרשמה עם המייל הזה. אפשר להירשם בטופס למטה.'; return; }
     $('name').value = r.name; $('email').value = email;
     $('group').value = r.group_size; $('end').value = r.end_date; $('stop').checked = !r.active;
+    $('library').value = r.library || 'scilib'; libNote();
     $('slots').innerHTML = ''; (r.slots || []).forEach(slotRow);
     editingRemote = true; setTopicMode(true);
     $('formTitle').textContent = 'עריכת השמירה שלי'; $('submit').textContent = 'שמירת השינויים';
@@ -248,6 +270,7 @@ if (!topic) {
   try { localStorage.setItem('roomTopic', topic); } catch (e) {}
 }
 $('topic').textContent = topic;
+libNote();
 $('copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(topic); $('copy').textContent = 'הועתק'; } catch (e) { $('copy').textContent = 'סמנו והעתיקו ידנית'; }
 });
@@ -299,9 +322,9 @@ $('f').addEventListener('submit', async ev => {
     if (!jwk) throw new Error('המערכת עוד לא מוכנה (הבוט לא רץ פעם ראשונה). נסו שוב בעוד שעה.');
     const secret = await encrypt(pw, jwk);
     await rpc('register_member', {p_name: name, p_email: email, p_secret: secret, p_slots: slots,
-      p_group: +$('group').value, p_end: $('end').value, p_topic: editingRemote ? '' : topic, p_active: !$('stop').checked});
+      p_group: +$('group').value, p_end: $('end').value, p_topic: editingRemote ? '' : topic, p_active: !$('stop').checked, p_library: $('library').value});
     $('pw').value = '';
-    try { localStorage.setItem('roomReg', JSON.stringify({name, email, slots, group: +$('group').value, end: $('end').value})); } catch (e) {}
+    try { localStorage.setItem('roomReg', JSON.stringify({name, email, slots, group: +$('group').value, end: $('end').value, library: $('library').value})); } catch (e) {}
     show('ok', $('stop').checked ? 'עודכן: הבוט לא ישריין לך יותר.'
       : editingRemote ? 'נשמר ✅ השינויים חלים מהשמירה הבאה. ההתראות ממשיכות להגיע לאותו מקום באפליקציה.'
       : `נרשמת! ✅ מעכשיו, בכל שבוע ביום שבחרת, הבוט ישמור לך חדר לאותו יום בשבוע הבא. ההתראות יגיעו באפליקציית ntfy לקוד ${topic}.`);
