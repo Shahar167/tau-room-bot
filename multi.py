@@ -110,7 +110,8 @@ def load_members():
     people = []
     for r in rows:
         person = {"key": r["email"], "name": r["name"], "email": r["email"], "topic": r["ntfy_topic"],
-                  "cfg": {"group_size": r["group_size"], "end_date": r["end_date"], "slots": r["slots"]}}
+                  "cfg": {"group_size": r["group_size"], "end_date": r["end_date"], "slots": r["slots"],
+                          "library": r.get("library") or "scilib"}}
         try:
             person["password"] = decrypt_password(priv, r["secret"])
             print(f"::add-mask::{person['password']}", flush=True)  # never show it in the log
@@ -131,6 +132,7 @@ def owner():
             row = rpc("bot_owner", {"p_token": keys[0]})
             if row and row.get("slots"):
                 cfg = dict(cfg, slots=row["slots"] if row.get("active", True) else [],
+                           library=row.get("library") or cfg.get("library", "scilib"),
                            group_size=row.get("group_size") or cfg.get("group_size", 4),
                            end_date=row.get("end_date") or cfg.get("end_date"))
         except Exception as e:
@@ -143,13 +145,19 @@ def sunday_weekday(d):
     return (d.weekday() + 1) % 7
 
 
+def advance(cfg):
+    """How many days ahead this person's library opens its rooms."""
+    from book import LIBS, lib_of
+    return dt.timedelta(days=LIBS[lib_of(cfg)]["advance_days"])
+
+
 def todays_slot(cfg, now):
     forced = os.environ.get("FORCE_WEEKDAY", "").strip()
-    wd = int(forced) if forced else sunday_weekday(now.date())
+    wd = int(forced) if forced else sunday_weekday(now.date() + advance(cfg))
     slot = next((s for s in cfg["slots"] if int(s["weekday"]) == wd), None)
     if not slot:
         return None
-    if now.date() + dt.timedelta(days=7) > dt.date.fromisoformat(str(cfg["end_date"])):
+    if now.date() + advance(cfg) > dt.date.fromisoformat(str(cfg["end_date"])):
         return None
     return slot
 
@@ -189,10 +197,11 @@ def notify(topic, msg):
 def start(person):
     env = dict(os.environ)
     env.pop("BOT_KEY", None)
+    env["CONFIG_JSON"] = json.dumps(person["cfg"], default=str)   # the owner's hours may come from the owner page
     if person["key"] != "owner":
         env.update({"TAU_EMAIL": person["email"], "TAU_PASSWORD": person["password"],
                     "NTFY_TOPIC": person["topic"], "CONFIG_JSON": json.dumps(person["cfg"]),
-                    "BOT_STYLE": "friend"})
+                    "BOT_STYLE": "friend", "OWNER_NTFY": os.environ.get("NTFY_TOPIC", "")})
         env.pop("EXTEND_REF", None)
     log(f"starting the booking for {person['name']}")
     return subprocess.Popen([sys.executable, os.path.join(HERE, "book.py")], env=env)

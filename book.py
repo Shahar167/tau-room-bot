@@ -26,13 +26,61 @@ import urllib.request
 from zoneinfo import ZoneInfo
 
 IL = ZoneInfo("Asia/Jerusalem")
+# The TAU libraries that run the same scheduler (Booked 3.8.3). rid values read from each
+# scheduler's public view (Exact Sciences 3.12.2026, the others 20.12.2026).
+#   small: rooms for groups up to `small_max`; large: rooms for bigger groups (tried second).
+#   advance: how far ahead a slot opens (by its end time). Exact Sciences measured; the others
+#   are from the library sites and are checked against the library's own answer at run time.
+LIBS = {
+    "scilib": {"he": "בספרייה למדעים מדויקים", "sid": 3, "advance_days": 7, "small_max": 4,
+               "small": [(23, "Room 013"), (24, "Room 014"), (25, "Room 015"), (26, "Room 016"), (129, "Study Booth 1")],
+               "large": [(28, "Room 018"), (29, "Room 019"), (125, "Room 108"), (126, "Room 109"), (127, "Room 110"), (128, "Room 111")]},
+    "cenlib": {"he": "בספרייה המרכזית", "sid": 1, "advance_days": 7, "small_max": 4,
+               "small": [(21, "Room 202"), (7, "Room 203"), (8, "Room 204"), (9, "Room 205"), (10, "Room 206"),
+                         (11, "Room 207"), (12, "Room 208"), (13, "Room 209"), (14, "Room 210"), (15, "Room 214")],
+               "large": [(1, "Room 001"), (2, "Room 002"), (3, "Room 003")]},
+    "soclib": {"he": "בספרייה למדעי החברה", "sid": 3, "advance_days": 7, "small_max": 6, "big_can_use_small": True,
+               "small": [(301, "Room 1"), (302, "Room 2"), (303, "Room 3"), (304, "Room 4"), (305, "Room 5"),
+                         (306, "Room 6"), (309, "Room 9"), (310, "Room 10")],
+               "large": [(307, "Room 7"), (308, "Room 8")]},
+    "medlib": {"he": "בספרייה למדעי החיים ולרפואה", "sid": 1, "advance_days": 3, "small_max": 3, "big_can_use_small": True, "large_needs_big": True,
+               "small": [(126, "Room 025"), (13, "Room 026"), (12, "Room 027"), (1, "Room 201"), (4, "Room 204"),
+                         (6, "Room 206"), (7, "Room 207"), (8, "Room 209"), (9, "Room 210")],
+               "large": [(2, "Room 202"), (3, "Room 203"), (5, "Room 205"), (10, "Room 211")]},
+}
+LIB_KEY = "scilib"
+LIB = LIBS[LIB_KEY]
 BASE = os.environ.get("BASE_URL", "https://schedule.tau.ac.il/scilib/Web")
-SID = 3
-# Rooms in the order we try them. rid values read from the scheduler on 3.12.2026.
-ROOMS_SMALL = [(23, "Room 013"), (24, "Room 014"), (25, "Room 015"), (26, "Room 016"),
-               (129, "Study Booth 1")]
-ROOMS_LARGE = [(28, "Room 018"), (29, "Room 019"), (125, "Room 108"), (126, "Room 109"),
-               (127, "Room 110"), (128, "Room 111")]
+SID = LIB["sid"]
+ADVANCE = dt.timedelta(days=LIB["advance_days"])
+MEASURED_ADVANCE = None      # what the library's own "too early" answer shows, once seen
+ROOMS_SMALL = LIB["small"]
+ROOMS_LARGE = LIB["large"]
+
+
+def lib_of(cfg):
+    key = str((cfg or {}).get("library") or "scilib")
+    return key if key in LIBS else "scilib"
+
+
+def use_library(cfg):
+    """Point the bot at the library this person chose."""
+    global LIB_KEY, LIB, BASE, SID, ADVANCE, ROOMS_SMALL, ROOMS_LARGE
+    LIB_KEY = lib_of(cfg)
+    LIB = LIBS[LIB_KEY]
+    BASE = os.environ.get("BASE_URL") or f"https://schedule.tau.ac.il/{LIB_KEY}/Web"
+    SID = LIB["sid"]
+    ADVANCE = dt.timedelta(days=LIB["advance_days"])
+    ROOMS_SMALL, ROOMS_LARGE = LIB["small"], LIB["large"]
+
+
+def rooms_for(n):
+    """Rooms to try, in order, named with the library (used as-is in the notifications)."""
+    if n > LIB["small_max"]:   # big group: big rooms first; small ones only where they have no maximum
+        rooms = LIB["large"] + (LIB["small"] if LIB.get("big_can_use_small") else [])
+    else:                      # (medlib: the big rooms need at least 4 people)
+        rooms = LIB["small"] + ([] if LIB.get("large_needs_big") else LIB["large"])
+    return [(rid, f"{name} {LIB['he']}") for rid, name in rooms]
 DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 HEB_DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
 
@@ -50,9 +98,9 @@ FRIEND = os.environ.get("BOT_STYLE") == "friend"   # set by multi.py for friends
 FRIEND_READY = "הבוט של שחר המלך דואג לך לחדר, אין מה לדאוג הכל תקין."
 
 
-def notify(msg):
+def notify(msg, topic=None):
     log("NOTIFY: " + msg)
-    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    topic = topic or os.environ.get("NTFY_TOPIC", "").strip()
     if topic:
         try:
             req = urllib.request.Request(
@@ -167,7 +215,11 @@ def my_reservations_by_day(page, target, name):
     marks = list(pattern.finditer(text))
     for i, m in enumerate(marks):
         chunk = text[m.end(): marks[i + 1].start() if i + 1 < len(marks) else len(text)]
-        day = dt.date(2000 + int(m.group(4)), int(m.group(2)), int(m.group(3)))
+        a, b, y = int(m.group(2)), int(m.group(3)), 2000 + int(m.group(4))
+        try:
+            day = dt.date(y, a, b)          # US: month/day
+        except ValueError:
+            day = dt.date(y, b, a)          # some libraries show day/month
         counts[day] = chunk.count(name)
     return counts
 
@@ -324,7 +376,17 @@ def offset_from_answer(errors, t_answer):
         latest = dt.datetime(y, month, day, hh, mm, ss, tzinfo=IL)
     except ValueError:
         return 0.0
-    server_now = latest - dt.timedelta(days=7) + dt.timedelta(seconds=0.5)
+    global MEASURED_ADVANCE
+    seen = latest.timestamp() - t_answer                 # the window, on our clock (± a few s)
+    adv = dt.timedelta(minutes=round(seen / 60))         # the library's setting is whole minutes
+    if abs((adv - ADVANCE).total_seconds()) > 90:
+        log(f"NOTE: this library opens slots {adv} ahead, not {ADVANCE} - adjusting")
+        if not getattr(offset_from_answer, "told", False):
+            offset_from_answer.told = True
+            notify(f"🛠 לבעל הבוט: {LIB_KEY} פותחת חדרים {adv} מראש ולא {ADVANCE}. צריך לעדכן את LIBS בקוד.",
+                   os.environ.get("OWNER_NTFY", "").strip() or None)
+    MEASURED_ADVANCE = adv
+    server_now = latest - adv + dt.timedelta(seconds=0.5)
     off = server_now.timestamp() - t_answer
     log(f"library clock offset {off:+.2f}s (from its answer)")
     return off if abs(off) < 300 else 0.0
@@ -449,6 +511,18 @@ def ensure_button(page, url, label, tries=3):
     return False
 
 
+def real_opening(open_at):
+    """If the library's own answer showed a shorter window than we assumed, the real (later)
+    opening time; else None."""
+    if MEASURED_ADVANCE is None:
+        return None
+    shift = ADVANCE - MEASURED_ADVANCE
+    if shift.total_seconds() <= 60 or shift > dt.timedelta(hours=8):
+        return None
+    later = open_at + shift
+    return later if later > dt.datetime.now(IL) else None
+
+
 def try_create(page, rid, day, h1, h2, title, open_at, dry):
     ensure_button(page, form_url(rid, day, h1, h2), "Create")
     page.wait_for_timeout(500)
@@ -461,6 +535,12 @@ def try_create(page, rid, day, h1, h2, title, open_at, dry):
         log(f"DRY_RUN: would click Create for rid={rid}")
         return "dry", ""
     fast = fast_submit(page, "Create", open_at)
+    later = real_opening(open_at)
+    if not fast and later:
+        log(f"the library's window is shorter - the slot opens at {later:%d.%m %H:%M:%S}, waiting")
+        ensure_button(page, form_url(rid, day, h1, h2), "Create")
+        fast = fast_submit(page, "Create", later)
+        open_at = later
     if fast:
         return fast
     goto(page, form_url(rid, day, h1, h2))     # fall back: plain clicking, as before
@@ -519,6 +599,12 @@ def try_extend(page, ref, new_end, open_at, dry):
     except Exception:
         end_select = open_edit_page(page, url)
     end_select.select_option(f"{new_end:02d}:00")
+    later = real_opening(open_at)          # known from the first hour already
+    if later:
+        open_at = later
+        wait_until(open_at - dt.timedelta(seconds=90), "open edit page")
+        end_select = open_edit_page(page, url)
+        end_select.select_option(f"{new_end:02d}:00")
     fast = fast_submit(page, "Update", open_at)
     if fast:
         return fast[0], (fast[1] if fast[0] != "ok" else "")
@@ -551,15 +637,17 @@ def load_config():
 
 def main():
     cfg = load_config()
+    use_library(cfg)
     dry = os.environ.get("DRY_RUN") == "1"
     now = dt.datetime.now(IL)
     today = now.date()
-    wd = int(os.environ["FORCE_WEEKDAY"]) if os.environ.get("FORCE_WEEKDAY", "").strip() else sunday_weekday(today)
+    target = today + ADVANCE
+    wd = int(os.environ["FORCE_WEEKDAY"]) if os.environ.get("FORCE_WEEKDAY", "").strip() else sunday_weekday(target)
     slot = next((s for s in cfg["slots"] if s["weekday"] == wd), None)
+    log(f"library {LIB_KEY} ({BASE}), slots open {ADVANCE.days} days ahead")
     if not slot:
         log(f"no slot for weekday {wd} - nothing to do")
         return 0
-    target = today + dt.timedelta(days=7)
     if os.environ.get("FORCE_WEEKDAY", "").strip():
         target = today + dt.timedelta(days=(wd - sunday_weekday(today)) % 7 or 7)
     if target > dt.date.fromisoformat(cfg["end_date"]):
@@ -567,7 +655,7 @@ def main():
         return 0
     start, end = int(slot["start"]), int(slot["end"])
     n = int(cfg.get("group_size", 3))
-    rooms = ROOMS_LARGE if n >= 5 else ROOMS_SMALL + ROOMS_LARGE
+    rooms = rooms_for(n)
     title = f"חדר לימוד – קבוצה של {n}"
     day_txt = f"יום {HEB_DAYS[sunday_weekday(target)]} {target.day}.{target.month}"
     log(f"target {target} {start}:00-{end}:00, group {n}, dry={dry}")
@@ -709,6 +797,7 @@ def test_burst():
     """TEST_BURST=1: try the fast path for a date 3 weeks ahead, which the scheduler always refuses.
     Checks recording + re-sending + reading the answers without booking anything."""
     from playwright.sync_api import sync_playwright
+    use_library(load_config())
     day = dt.datetime.now(IL).date() + dt.timedelta(days=21)
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -731,16 +820,17 @@ def test_burst():
 def check_due():
     """Cheap pre-check run every hour: is today's first opening within the next ~75 minutes?"""
     cfg = load_config()
+    use_library(cfg)
     now = dt.datetime.now(IL)
     forced = os.environ.get("FORCE_WEEKDAY", "").strip()
-    wd = int(forced) if forced else sunday_weekday(now.date())
+    wd = int(forced) if forced else sunday_weekday(now.date() + ADVANCE)
     slot = next((s for s in cfg["slots"] if s["weekday"] == wd), None)
     due = False
     if os.environ.get("EXTEND_REF", "").strip():
         due = True
     elif forced:
         due = slot is not None
-    elif slot and now.date() + dt.timedelta(days=7) <= dt.date.fromisoformat(cfg["end_date"]):
+    elif slot and now.date() + ADVANCE <= dt.date.fromisoformat(cfg["end_date"]):
         first_open = dt.datetime.combine(now.date(), dt.time(int(slot["start"]) + 1, 0), IL)
         delta_min = (first_open - now).total_seconds() / 60
         due = -10 < delta_min <= 170  # GitHub cron is unreliable: start up to ~3h early and wait

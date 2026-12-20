@@ -4,7 +4,7 @@ on:
   schedule:
     # Three times an hour (:05, :25, :45 UTC), Sunday-Thursday. The script itself decides if a booking is due
     # for the owner or any friend who signed up on the website; otherwise the run ends in seconds.
-    - cron: "5,25,45 5-17 * * 0-4"
+    - cron: "5,25,45 5-17 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
