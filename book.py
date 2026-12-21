@@ -573,15 +573,19 @@ def try_create(page, rid, day, h1, h2, title, open_at, dry):
 
 def open_edit_page(page, url):
     """Open a reservation's edit form and return its end-time select (the only one that goes to 21:00)."""
-    for attempt in range(2):
+    # The app sometimes sits on "Working..." for a while (21.12: two 10 s tries were not enough).
+    for attempt in range(5):
         goto(page, url)
         sel = page.locator("select:has(option[value='21:00'])").first
         try:
-            sel.wait_for(state="visible", timeout=10000)
+            sel.wait_for(state="visible", timeout=25000)
             return sel
         except Exception:
             log(f"edit form not shown (attempt {attempt + 1}): {short(body_text(page), 200)}")
-            login(page)
+            if logged_out(page):
+                login(page)
+            else:
+                page.wait_for_timeout(2000)
     raise RuntimeError("the reservation edit form did not open (no end-time list)")
 
 
@@ -760,8 +764,13 @@ def extend_only():
     """Manual run: extend an existing reservation (EXTEND_REF) to EXTEND_TO:00, the second that hour opens today."""
     ref = os.environ["EXTEND_REF"].strip()
     to = int(os.environ["EXTEND_TO"])
-    at = dt.datetime.combine(dt.datetime.now(IL).date(), dt.time(to, 0, 0), IL)
+    use_library(load_config())
+    now = dt.datetime.now(IL)
+    # Hours already open are extended at once, the rest the second each one opens.
+    steps = sorted({min(to, now.hour)} | set(range(now.hour + 1, to + 1))) if now.hour < to else [to]
+    steps = [h for h in steps if h <= to]
     dry = os.environ.get("DRY_RUN") == "1"
+    at = dt.datetime.combine(now.date(), dt.time(steps[0], 0, 0), IL)
     if dry:
         at = dt.datetime.now(IL)  # test run: open the edit form now, never click Update
     from playwright.sync_api import sync_playwright
@@ -771,17 +780,20 @@ def extend_only():
         page.set_default_timeout(30000)
         try:
             login(page)
-            ready_notice(page, at, to)
-            wait_until(at - dt.timedelta(minutes=2), "extension")
-            res, info = try_extend(page, ref, to, at, dry)
-            if res == "dry":
+            if dry:
+                res, info = try_extend(page, ref, to, at, dry)
                 notify(f"🧪 בדיקה עברה: התחברתי ופתחתי את טופס העריכה של {ref}, ורשימת שעת הסיום נמצאה.")
                 return 0
-            if res == "ok":
-                notify(f"✅ הארכתי את ההזמנה {ref} עד {to}:00.")
-                return 0
-            notify(f"⚠️ לא הצלחתי להאריך את {ref} עד {to}:00 ({info}).")
-            return 1
+            for h in steps:
+                at = max(dt.datetime.combine(now.date(), dt.time(h, 0, 0), IL), dt.datetime.now(IL))
+                if at > dt.datetime.now(IL) + dt.timedelta(minutes=16):
+                    ready_notice(page, at, h)
+                res, info = try_extend(page, ref, h, at, dry)
+                if res != "ok":
+                    notify(f"⚠️ לא הצלחתי להאריך את {ref} עד {h}:00 ({info}).")
+                    return 1
+                notify(f"✅ הארכתי את ההזמנה {ref} עד {h}:00.")
+            return 0
         except Exception as e:
             notify(f"❌ הבוט נתקע בהארכה: {e}")
             try:

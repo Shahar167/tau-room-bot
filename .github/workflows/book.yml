@@ -27,7 +27,8 @@ on:
         default: ""
 
 concurrency:
-  group: booking
+  # A manual extension runs beside the scheduled run instead of queuing behind it.
+  group: booking-${{ github.event.inputs.extend_ref || 'main' }}
   cancel-in-progress: false
 
 jobs:
