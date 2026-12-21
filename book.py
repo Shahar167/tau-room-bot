@@ -789,6 +789,15 @@ def extend_only():
                 if at > dt.datetime.now(IL) + dt.timedelta(minutes=16):
                     ready_notice(page, at, h)
                 res, info = try_extend(page, ref, h, at, dry)
+                if res == "taken":            # someone took the next hour here: move everything to a free room
+                    try:
+                        cur = json.loads(dict(multipart_fields(LAST_REQUEST.get("body", ""))).get("request", "{}"))["reservation"]["resourceIds"][0]
+                    except Exception:
+                        cur = None
+                    moved = move_room(page, rooms_for(int(load_config().get("group_size", 4))), cur)
+                    if moved:
+                        notify(f"🔁 החדר נתפס לשעה {h-1}:00, אז העברתי את כל ההזמנה {ref} ל{moved[1]} (עד {h}:00).")
+                        res = "ok"
                 if res != "ok":
                     notify(f"⚠️ לא הצלחתי להאריך את {ref} עד {h}:00 ({info}).")
                     return 1
