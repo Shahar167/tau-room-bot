@@ -422,8 +422,29 @@ def classify(errors):
     return "other"
 
 
-def fast_submit(page, label, open_at, window_s=45):
-    """Returns ("ok", ref) / ("taken"|"limit", text), or None to fall back to clicking."""
+def fix_end(body, want_end):
+    """The form's end-time list sometimes doesn't reach the app (23.12: the Update went out with the
+    OLD end, the library said 'success' and nothing changed). Rewrite the request's end to want_end.
+    Returns (body, changed)."""
+    fields = dict(multipart_fields(body or ""))
+    old_json = fields.get("request")
+    if not old_json:
+        return body, False
+    rq = json.loads(old_json)
+    r = rq.get("reservation", {})
+    start = dt.datetime.fromisoformat(str(r["start"]).replace("Z", "+00:00")).astimezone(IL)
+    want = dt.datetime.combine(start.date(), dt.time(want_end, 0), IL).astimezone(dt.timezone.utc)
+    want_iso = want.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    if r.get("end") == want_iso:
+        return body, False
+    log(f"fast path: the form sent end {r.get('end')}, fixing it to {want_iso}")
+    r["end"] = want_iso
+    return body.replace(old_json, json.dumps(rq, ensure_ascii=False, separators=(",", ":"))), True
+
+
+def fast_submit(page, label, open_at, window_s=45, want_end=None):
+    """Returns ("ok", ref) / ("taken"|"limit", text), or None to fall back to clicking.
+    want_end (Update only): the end hour the request must carry."""
     try:  # the page is an app that renders after loading: wait until the button is really there
         page.locator(f"button:has-text('{label}')").first.wait_for(state="visible", timeout=30000)
     except Exception:
@@ -472,6 +493,28 @@ def fast_submit(page, label, open_at, window_s=45):
                     log(f"fast path: reservation {k} = {json.dumps(v)[:150]}")
         except Exception as e:
             log(f"fast path: could not read the request field ({e}); fields: {', '.join(fields)}")
+    body_out, fixed = resp.request.post_data or "", False
+    if want_end is not None:
+        try:
+            body_out, fixed = fix_end(body_out, want_end)
+        except Exception as e:
+            log(f"fast path: could not check the end in the request ({e})")
+    if fixed:   # the first answer was about the wrong request: ignore it and send the right one
+        first = classify(j.get("errors")) if not j.get("success") else "noop"
+        off = offset_from_answer(j.get("errors"), t_answer) if first == "early" else 0.0
+        t_open = open_at.timestamp() - off
+        req = resp.request
+        headers = {k: v for k, v in req.headers.items() if k.lower() not in SKIP_HEADERS and not k.startswith(":")}
+        LAST_REQUEST.update(url=req.url, headers=headers, body=body_out)
+        r = page.evaluate(BURST_JS, [req.url, headers, body_out,
+                                     max(time.time(), t_open - 1.0) * 1000, (max(time.time(), t_open) + window_s) * 1000, 40])
+        if r.get("result"):
+            log(f"fast path: corrected request accepted after {r['n']} tries")
+            return "ok", str(r["result"].get("referenceNumber") or "")
+        errs = (r.get("last") or {})
+        text = short(json.dumps(errs.get("errors") or errs, ensure_ascii=False))
+        log(f"fast path: corrected request: no success after {r.get('n')} tries; stop={r.get('stop')}; last={text}")
+        return (r["stop"], text) if r.get("stop") in ("taken", "limit") else None
     if j.get("success") and j.get("referenceNumber"):
         # 21.12 an Update answered success 4 s before the opening yet changed nothing: keep its shape
         log("fast path: success answer " + re.sub(r'"(title|description|ownerName|email)":\s*"[^"]*"', r'"\1":"…"',
@@ -631,13 +674,17 @@ def try_extend(page, ref, new_end, open_at, dry):
     except Exception:
         end_select = open_edit_page(page, url)
     end_select.select_option(f"{new_end:02d}:00")
+    page.wait_for_timeout(800)              # the app may still be filling the form: make sure it stuck
+    if end_select.input_value() != f"{new_end:02d}:00":
+        log(f"end-time list did not keep {new_end}:00 ({end_select.input_value()!r}) - selecting again")
+        end_select.select_option(f"{new_end:02d}:00")
     later = real_opening(open_at)          # known from the first hour already
     if later:
         open_at = later
         wait_until(open_at - dt.timedelta(seconds=90), "open edit page")
         end_select = open_edit_page(page, url)
         end_select.select_option(f"{new_end:02d}:00")
-    fast = fast_submit(page, "Update", open_at)
+    fast = fast_submit(page, "Update", open_at, want_end=new_end)
     if fast:
         return fast[0], (fast[1] if fast[0] != "ok" else "")
     end_select = open_edit_page(page, url)       # fall back: plain clicking, as before
