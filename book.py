@@ -473,6 +473,9 @@ def fast_submit(page, label, open_at, window_s=45):
         except Exception as e:
             log(f"fast path: could not read the request field ({e}); fields: {', '.join(fields)}")
     if j.get("success") and j.get("referenceNumber"):
+        # 21.12 an Update answered success 4 s before the opening yet changed nothing: keep its shape
+        log("fast path: success answer " + re.sub(r'"(title|description|ownerName|email)":\s*"[^"]*"', r'"\1":"…"',
+                                                  json.dumps(raw, ensure_ascii=False))[:500])
         return "ok", str(j.get("referenceNumber"))
     if j.get("success"):
         log(f"fast path: success without a reference number: {json.dumps(raw)[:300]} - falling back")
