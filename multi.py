@@ -274,7 +274,8 @@ def run():
             log(f"manual run for {friend['name']}")
             return subprocess.call([sys.executable, os.path.join(HERE, "book.py")], env=env)
         keys = bot_keys()
-        env = dict(os.environ, BOT_TOKEN=keys[0] if keys else "", BOT_PERSON="owner")
+        env = dict(os.environ, BOT_TOKEN=keys[0] if keys else "", BOT_PERSON="owner",
+                   CONFIG_JSON=json.dumps(owner()["cfg"], default=str))   # the owner's library and hours
         env.pop("BOT_KEY", None)
         return subprocess.call([sys.executable, os.path.join(HERE, "book.py")], env=env)
     began = dt.datetime.now(IL)

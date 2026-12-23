@@ -670,12 +670,18 @@ def read_end(page, ref):
     for attempt in range(2):
         try:
             sel = open_edit_page(page, url)
-            page.wait_for_timeout(1500)            # let the app put the saved values into the form
-            v = sel.input_value()                   # e.g. "17:00"
+            # the app fills the saved values in after the form shows: wait until the value stops changing
+            prev, v = None, None
+            for _ in range(8):
+                page.wait_for_timeout(1500)
+                v = sel.input_value()               # e.g. "17:00"
+                if v and v == prev:
+                    break
+                prev = v
             m = re.match(r"(\d{1,2}):(\d{2})", v or "")
-            if m:
+            if m and v == prev:
                 return int(m.group(1))
-            log(f"check: could not read the end time ({v!r})")
+            log(f"check: could not read a steady end time ({prev!r} / {v!r})")
         except Exception as e:
             log(f"check: reading {ref} failed ({e})")
     return None
@@ -1000,6 +1006,7 @@ def extend_only():
                 if not steps:
                     notify(f"ℹ️ ההזמנה {ref} כבר עד {cur}:00.", os.environ.get("OWNER_NTFY", "").strip() or None)
                     return 0
+            new_room = None
             for h in steps:
                 at = max(dt.datetime.combine(now.date(), dt.time(h, 0, 0), IL), dt.datetime.now(IL))
                 if at > dt.datetime.now(IL) + dt.timedelta(minutes=16):
@@ -1012,6 +1019,7 @@ def extend_only():
                         cur = None
                     moved = move_room(page, rooms_for(int(load_config().get("group_size", 4))), cur)
                     if moved:
+                        new_room = moved[1].split(" ב")[0]
                         notify(f"🔁 החדר נתפס לשעה {h-1}:00, אז העברתי את כל ההזמנה {ref} ל{moved[1]} (עד {h}:00).")
                         res = "ok"
                 if res == "ok":
@@ -1022,7 +1030,7 @@ def extend_only():
                     notify(f"⚠️ לא הצלחתי להאריך את {ref} עד {h}:00 ({info}).")
                     return 1
                 notify(f"✅ הארכתי את ההזמנה {ref} עד {h}:00. ✔️ נבדק מול אתר הספרייה.")
-                _rpc("bot_update_ref", {"p_ref": ref, "p_got_end": h, "p_room": None, "p_deleted": False})
+                _rpc("bot_update_ref", {"p_ref": ref, "p_got_end": h, "p_room": new_room, "p_deleted": False})
             return 0
         except Exception as e:
             notify(f"❌ הבוט נתקע בהארכה: {e}")
