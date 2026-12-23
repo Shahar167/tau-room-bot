@@ -147,8 +147,8 @@ async function loadBookings(key){
     const rows = await r.json(), hh = h => h == null ? '' : `${h}:00`;
     $('bkRows').innerHTML = rows.map(b => {
       const d = new Date(b.day + 'T12:00:00'), [y, m, dd] = b.day.split('-');
-      return `<tr><td class="num">${DAYS[d.getDay()]} ${+dd}.${+m}</td><td>${esc(b.name)}</td><td class="num">${hh(b.req_start)}–${hh(b.req_end)}</td>
-        <td class="num">${b.got_start != null ? hh(b.got_start) + '–' + hh(b.got_end) : '—'}</td><td>${esc(b.room || '—')}</td>
+      return `<tr><td class="num">${DAYS[d.getDay()]} ${+dd}.${+m}</td><td>${esc(b.name)}</td><td class="num" dir="ltr">${hh(b.req_start)}–${hh(b.req_end)}</td>
+        <td class="num" dir="ltr">${b.got_start != null ? hh(b.got_start) + '–' + hh(b.got_end) : '—'}</td><td>${esc(b.room || '—')}</td>
         <td>${ST[b.status] || esc(b.status)}${b.note ? `<div style="color:var(--mute);font-size:13px">${esc(b.note)}</div>` : ''}</td></tr>`;
     }).join('') || '<tr><td colspan="6">אין עדיין שמירות.</td></tr>';
   } catch(e) {}

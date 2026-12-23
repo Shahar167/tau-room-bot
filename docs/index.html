@@ -63,7 +63,7 @@ p{margin:0 0 12px;max-width:70ch}
 .st.booked{background:light-dark(#e7f6ec,#12301d);color:var(--good)}
 .st.partial{background:light-dark(#fff4d6,#3a2c0a);color:light-dark(#8a5a00,#ffd27a)}
 .st.failed{background:light-dark(#fdecea,#3a1514);color:var(--bad)}
-.st.pending,.st.future,.st.skipped{background:var(--soft);color:var(--ink)}
+.st.pending,.st.future,.st.skipped,.st.unknown{background:var(--soft);color:var(--ink)}
 </style>
 <section id="mine">
   <h2 style="margin-top:0">השמירות שלי</h2>
@@ -257,7 +257,8 @@ if (saved && saved.email) {
 // ---- my bookings: what was asked vs what the library really holds (refreshes every minute)
 const ALLDAYS = ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
 const ADV = {scilib: 7, cenlib: 7, soclib: 7, medlib: 3};
-const ST = {booked: '✅ שמור', partial: '⚠️ חלקי', failed: '❌ לא נשמר', skipped: 'ℹ️ דילגנו', pending: '⏳ בתהליך', future: '🕓 עוד לא נפתח'};
+const ST = {booked: '✅ שמור', partial: '⚠️ חלקי', failed: '❌ לא נשמר', skipped: 'ℹ️ דילגנו', pending: '⏳ בתהליך', future: '🕓 עוד לא נפתח', unknown: '❔ אין נתון'};
+const span = (a, b) => `<span dir="ltr">${hh(a)}–${hh(b)}</span>`;   // keep "15:00–17:00" in order inside RTL
 let mineTimer = null;
 const hh = h => (h === null || h === undefined) ? '' : `${h}:00`;
 function dmy(iso) { const [y, m, d] = iso.split('-'); return `${+d}.${+m}`; }
@@ -277,16 +278,19 @@ async function showMine(quiet) {
       const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const slot = (reg.slots || []).find(x => x.weekday === d.getDay());
       if (slot && reg.active && !byDay[iso] && iso <= reg.end_date) {
-        const opens = new Date(d); opens.setDate(opens.getDate() - (ADV[reg.library] || 7));
-        byDay[iso] = {day: iso, req_start: slot.start, req_end: slot.end, status: 'future',
-                      note: `נפתח ב-${opens.getDate()}.${opens.getMonth() + 1} ב-${slot.start + 1}:00`};
+        const opens = new Date(d); opens.setDate(opens.getDate() - (ADV[reg.library] || 7)); opens.setHours(slot.start + 1, 0, 0, 0);
+        byDay[iso] = opens > new Date()
+          ? {day: iso, req_start: slot.start, req_end: slot.end, status: 'future',
+             note: `נפתח ב-${opens.getDate()}.${opens.getMonth() + 1} ב-${slot.start + 1}:00`}
+          : {day: iso, req_start: slot.start, req_end: slot.end, status: 'unknown',
+             note: 'נשמר לפני שהטבלה הופעלה, או שהבוט לא רשם. בדקו באתר הספרייה.'};
       }
     }
     const list = Object.values(byDay).sort((a, b) => a.day < b.day ? -1 : 1);
     $('mineRows').innerHTML = list.map(r => {
       const d = new Date(r.day + 'T12:00:00');
-      const got = r.got_start != null ? `${hh(r.got_start)}–${hh(r.got_end)}` : '—';
-      return `<tr><td>${ALLDAYS[d.getDay()]} ${dmy(r.day)}</td><td>${hh(r.req_start)}–${hh(r.req_end)}</td>
+      const got = r.got_start != null ? span(r.got_start, r.got_end) : '—';
+      return `<tr><td>${ALLDAYS[d.getDay()]} ${dmy(r.day)}</td><td>${span(r.req_start, r.req_end)}</td>
         <td>${got}</td><td>${esc(r.room || '—')}</td>
         <td><span class="st ${r.status}">${ST[r.status] || esc(r.status)}</span>${r.note ? `<div class="hint">${esc(r.note)}</div>` : ''}</td></tr>`;
     }).join('') || '<tr><td colspan="5">אין עדיין שמירות.</td></tr>';
