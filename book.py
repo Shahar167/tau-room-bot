@@ -864,6 +864,42 @@ def ready_notice(page, at, new_end):
     notify(FRIEND_READY if FRIEND else f"הכל תקין המלך, עוד רבע שעה אני מאריך לך את החדר עד {new_end}:00")
 
 
+def delete_reservation(page, ref):
+    """Delete one reservation through its edit page (More -> Delete -> confirm), then check it is gone."""
+    url = f"{BASE}/reservation/?rn={ref}"
+    open_edit_page(page, url)
+    page.wait_for_timeout(1500)
+    seen = []
+    page.on("request", lambda r: seen.append(f"{r.method} {r.url}") if "api/" in r.url and r.method == "POST" else None)
+    btn = page.locator("button:visible", has_text=re.compile(r"^\s*Delete\s*$", re.I))
+    if not btn.count():
+        more = page.locator("button:visible", has_text=re.compile(r"More", re.I))
+        if more.count():
+            more.first.click()
+            page.wait_for_timeout(800)
+        btn = page.locator(":is(button,a,li,[role=menuitem]):visible", has_text=re.compile(r"^\s*Delete\s*$", re.I))
+    if not btn.count():
+        log("delete: buttons seen: " + " | ".join(t.strip()[:25] for t in page.locator("button:visible").all_inner_texts()[:30]))
+        raise RuntimeError("no Delete button on the reservation page")
+    btn.first.click()
+    page.wait_for_timeout(1500)
+    confirm = page.locator(".modal:visible button:visible, [role=dialog]:visible button:visible",
+                           has_text=re.compile(r"Delete|Yes|OK|Confirm", re.I))
+    if confirm.count():
+        confirm.last.click()
+    page.wait_for_timeout(4000)
+    log("delete: requests " + " ; ".join(seen[:5]))
+    log("delete: page now: " + short(body_text(page), 200))
+    try:
+        got = read_end(page, ref)
+    except Exception:
+        got = None
+    gone = got is None
+    msg = f"🗑 מחקתי את ההזמנה {ref}." if gone else f"⚠️ ניסיתי למחוק את {ref} אבל היא עדיין באתר (עד {got}:00)."
+    notify(msg, os.environ.get("OWNER_NTFY", "").strip() or None)
+    return 0 if gone else 1
+
+
 def extend_only():
     """Manual run: extend an existing reservation (EXTEND_REF) to EXTEND_TO:00, the second that hour opens today."""
     ref = os.environ["EXTEND_REF"].strip()
@@ -881,6 +917,23 @@ def extend_only():
                        else f"🔎 בדיקה: לא הצלחתי לקרוא את ההזמנה {ref}.",
                        os.environ.get("OWNER_NTFY", "").strip() or None)   # a check goes to the owner only
                 return 0 if got is not None else 1
+            finally:
+                browser.close()
+    if os.environ.get("EXTEND_TO", "").strip().lower() == "delete":   # delete one reservation (owner's say-so)
+        use_library(load_config())
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(locale="en-US", timezone_id="Asia/Jerusalem")
+            page.set_default_timeout(30000)
+            page.on("dialog", lambda d: d.accept())
+            try:
+                login(page)
+                return delete_reservation(page, ref)
+            except Exception as e:
+                notify(f"❌ מחיקת {ref} נכשלה: {e}", os.environ.get("OWNER_NTFY", "").strip() or None)
+                page.screenshot(path="error.png", full_page=True)
+                return 1
             finally:
                 browser.close()
     to = int(os.environ["EXTEND_TO"])
