@@ -37,6 +37,7 @@ p{margin:0 0 12px;max-width:70ch}
   </ul>
   <div class="modes">
     <a href="#f" class="mode" id="goNew">הרשמה חדשה</a>
+    <a href="#mine" class="mode">השמירות שלי</a>
     <a href="#editBox" class="mode" id="goEdit">כבר נרשמתי – עריכת השמירה</a>
   </div>
 </section>
@@ -51,6 +52,33 @@ p{margin:0 0 12px;max-width:70ch}
 .must h3{margin:0 0 6px;font-size:18px}
 .must ol{margin:6px 0 10px;padding-inline-start:22px}
 </style>
+<style>
+#mine{border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:24px}
+#mine .line{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+#mine input{flex:1 1 220px}
+.bk{border-collapse:collapse;width:100%;min-width:520px;margin-top:12px}
+.bk th,.bk td{text-align:right;padding:9px 10px;border-bottom:1px solid var(--line);font-size:15px}
+.bk th{color:var(--mute);font-weight:500;font-size:13px}
+.st{display:inline-block;border-radius:999px;padding:1px 10px;font-size:13px;font-weight:500;white-space:nowrap}
+.st.booked{background:light-dark(#e7f6ec,#12301d);color:var(--good)}
+.st.partial{background:light-dark(#fff4d6,#3a2c0a);color:light-dark(#8a5a00,#ffd27a)}
+.st.failed{background:light-dark(#fdecea,#3a1514);color:var(--bad)}
+.st.pending,.st.future,.st.skipped{background:var(--soft);color:var(--ink)}
+</style>
+<section id="mine">
+  <h2 style="margin-top:0">השמירות שלי</h2>
+  <p class="hint" style="margin:0">מה ביקשת, ומה באמת שמור לך באתר הספרייה (הבוט בודק מול האתר אחרי כל שמירה והארכה). מתעדכן לבד.</p>
+  <div class="line">
+    <input id="mineEmail" type="email" dir="ltr" autocomplete="username" placeholder="המייל שנרשמתם איתו" aria-label="המייל שנרשמתם איתו">
+    <button type="button" class="ghost" id="showMine">הצגה</button>
+  </div>
+  <div id="mineMsg" class="hint" role="status" style="margin-top:8px"></div>
+  <div style="overflow-x:auto"><table class="bk" id="mineTable" hidden>
+    <thead><tr><th>יום</th><th>ביקשת</th><th>שמור בפועל</th><th>חדר</th><th>מצב</th></tr></thead>
+    <tbody id="mineRows"></tbody>
+  </table></div>
+</section>
+
 <section id="editBox">
   <h2 style="margin-top:0">עריכת השמירה שלי</h2>
   <p class="hint" style="margin:0">רוצים יותר או פחות זמן, יום אחר, להפסיק או סיסמה חדשה? מקלידים את המייל שנרשמתם איתו, הפרטים נטענים לטופס, משנים ושומרים.</p>
@@ -225,6 +253,53 @@ if (saved && saved.email) {
 } else {
   slotRow();
 }
+
+// ---- my bookings: what was asked vs what the library really holds (refreshes every minute)
+const ALLDAYS = ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+const ADV = {scilib: 7, cenlib: 7, soclib: 7, medlib: 3};
+const ST = {booked: '✅ שמור', partial: '⚠️ חלקי', failed: '❌ לא נשמר', skipped: 'ℹ️ דילגנו', pending: '⏳ בתהליך', future: '🕓 עוד לא נפתח'};
+let mineTimer = null;
+const hh = h => (h === null || h === undefined) ? '' : `${h}:00`;
+function dmy(iso) { const [y, m, d] = iso.split('-'); return `${+d}.${+m}`; }
+async function showMine(quiet) {
+  const email = $('mineEmail').value.trim();
+  if (!email) { $('mineMsg').textContent = 'צריך להקליד מייל.'; return; }
+  if (!quiet) $('mineMsg').textContent = 'טוען…';
+  try {
+    const [rows, reg] = await Promise.all([rpc('my_bookings', {p_email: email}), rpc('get_my_registration', {p_email: email})]);
+    if (!reg) { $('mineMsg').textContent = 'לא מצאתי הרשמה עם המייל הזה.'; $('mineTable').hidden = true; return; }
+    try { localStorage.setItem('mineEmail', email); } catch (e) {}
+    const byDay = {}; (rows || []).forEach(r => byDay[r.day] = r);
+    // the next two weeks of this person's days that have no attempt yet
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    for (let i = 0; i < 14; i++) {
+      const d = new Date(today); d.setDate(d.getDate() + i);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const slot = (reg.slots || []).find(x => x.weekday === d.getDay());
+      if (slot && reg.active && !byDay[iso] && iso <= reg.end_date) {
+        const opens = new Date(d); opens.setDate(opens.getDate() - (ADV[reg.library] || 7));
+        byDay[iso] = {day: iso, req_start: slot.start, req_end: slot.end, status: 'future',
+                      note: `נפתח ב-${opens.getDate()}.${opens.getMonth() + 1} ב-${slot.start + 1}:00`};
+      }
+    }
+    const list = Object.values(byDay).sort((a, b) => a.day < b.day ? -1 : 1);
+    $('mineRows').innerHTML = list.map(r => {
+      const d = new Date(r.day + 'T12:00:00');
+      const got = r.got_start != null ? `${hh(r.got_start)}–${hh(r.got_end)}` : '—';
+      return `<tr><td>${ALLDAYS[d.getDay()]} ${dmy(r.day)}</td><td>${hh(r.req_start)}–${hh(r.req_end)}</td>
+        <td>${got}</td><td>${esc(r.room || '—')}</td>
+        <td><span class="st ${r.status}">${ST[r.status] || esc(r.status)}</span>${r.note ? `<div class="hint">${esc(r.note)}</div>` : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="5">אין עדיין שמירות.</td></tr>';
+    $('mineTable').hidden = false;
+    $('mineMsg').textContent = `עודכן ב-${new Date().toLocaleTimeString('he-IL', {hour: '2-digit', minute: '2-digit'})}`;
+    clearInterval(mineTimer); mineTimer = setInterval(() => showMine(true), 60000);
+  } catch (e) { $('mineMsg').textContent = 'משהו השתבש: ' + e.message; }
+}
+$('showMine').addEventListener('click', () => showMine(false));
+try {
+  const m = localStorage.getItem('mineEmail') || (JSON.parse(localStorage.getItem('roomReg') || 'null') || {}).email;
+  if (m) { $('mineEmail').value = m; showMine(true); }
+} catch (e) {}
 
 // ---- edit: load my registration by email (from any device)
 let editingRemote = false;

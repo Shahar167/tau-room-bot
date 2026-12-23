@@ -51,6 +51,9 @@ select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:
     <label><input type="checkbox" id="mStop" style="width:auto;min-height:0"> להפסיק לשריין לי</label>
   </p>
   <p><button type="button" id="saveMine">שמירת השעות שלי</button> <span id="mineMsg" role="status"></span></p>
+  <h2>כל השמירות</h2>
+  <p class="hint" style="color:var(--mute);margin:0">מה כל אחד ביקש ומה באמת שמור באתר הספרייה. מתעדכן כל דקה.</p>
+  <div class="wrap"><table><thead><tr><th>יום</th><th>מי</th><th>ביקש</th><th>שמור בפועל</th><th>חדר</th><th>מצב</th></tr></thead><tbody id="bkRows"></tbody></table></div>
   <h2>כל הנרשמים</h2>
   <div class="wrap"><table>
     <thead><tr><th>שם</th><th>ספרייה</th><th>ימים ושעות</th><th>אנשים</th><th>עד</th><th>מצב</th></tr></thead>
@@ -134,8 +137,25 @@ $('saveMine').addEventListener('click', async () => {
   if (r.ok) { $('mineMsg').textContent = '✅ נשמר. חל מהשמירה הבאה.'; start(key); }
   else { const j = await r.json().catch(()=>({})); $('mineMsg').textContent = 'לא נשמר: ' + (j.message || r.status); }
 });
+const ST = {booked:'✅ שמור', partial:'⚠️ חלקי', failed:'❌ לא נשמר', skipped:'ℹ️ דילגנו', pending:'⏳ בתהליך'};
+let bkTimer = null;
+async function loadBookings(key){
+  try {
+    const r = await fetch(`${SB}/rest/v1/rpc/owner_bookings`, {method:'POST',
+      headers:{'Content-Type':'application/json', apikey:KEY, Authorization:`Bearer ${KEY}`}, body: JSON.stringify({p_key:key})});
+    if (!r.ok) return;
+    const rows = await r.json(), hh = h => h == null ? '' : `${h}:00`;
+    $('bkRows').innerHTML = rows.map(b => {
+      const d = new Date(b.day + 'T12:00:00'), [y, m, dd] = b.day.split('-');
+      return `<tr><td class="num">${DAYS[d.getDay()]} ${+dd}.${+m}</td><td>${esc(b.name)}</td><td class="num">${hh(b.req_start)}–${hh(b.req_end)}</td>
+        <td class="num">${b.got_start != null ? hh(b.got_start) + '–' + hh(b.got_end) : '—'}</td><td>${esc(b.room || '—')}</td>
+        <td>${ST[b.status] || esc(b.status)}${b.note ? `<div style="color:var(--mute);font-size:13px">${esc(b.note)}</div>` : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="6">אין עדיין שמירות.</td></tr>';
+  } catch(e) {}
+  clearTimeout(bkTimer); bkTimer = setTimeout(() => loadBookings(key), 60000);
+}
 async function start(key){
-  try { render(await load(key)); try{localStorage.setItem('ownerKey', key);}catch(e){} }
+  try { render(await load(key)); loadBookings(key); try{localStorage.setItem('ownerKey', key);}catch(e){} }
   catch(e){ $('err').textContent = e.message; $('login').hidden = false; $('out').hidden = true; }
 }
 $('login').addEventListener('submit', e => { e.preventDefault(); start($('key').value.trim()); });
