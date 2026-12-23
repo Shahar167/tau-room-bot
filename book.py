@@ -98,6 +98,31 @@ FRIEND = os.environ.get("BOT_STYLE") == "friend"   # set by multi.py for friends
 FRIEND_READY = "הבוט של שחר המלך דואג לך לחדר, אין מה לדאוג הכל תקין."
 
 
+SB_URL = "https://ptuwxpxpxccbjrkcsjcu.supabase.co"
+SB_KEY = "sb_publishable_UHFitBeagw-oLZwp5fHDdw_sZsH0ALg"  # public key
+
+
+def _rpc(name, payload):
+    token = os.environ.get("BOT_TOKEN", "").strip()
+    if not token or os.environ.get("DRY_RUN") == "1":
+        return
+    try:
+        req = urllib.request.Request(f"{SB_URL}/rest/v1/rpc/{name}", data=json.dumps(dict(payload, p_token=token)).encode(),
+                                     method="POST", headers={"apikey": SB_KEY, "Authorization": f"Bearer {SB_KEY}",
+                                                             "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as e:   # the table on the site must never break a booking
+        log(f"could not update the bookings table ({e})")
+
+
+def record(day, req_start, req_end, got_start=None, got_end=None, room=None, ref=None, status="pending", note=None):
+    """Write this booking's state to the site's table (what we asked for vs what the library holds)."""
+    _rpc("bot_record_booking", {"p_person": os.environ.get("BOT_PERSON", "owner"), "p_day": str(day),
+                                "p_req_start": req_start, "p_req_end": req_end, "p_got_start": got_start,
+                                "p_got_end": got_end, "p_room": room.split(" ב")[0] if room else None,
+                                "p_library": LIB_KEY, "p_ref": ref, "p_status": status, "p_note": note})
+
+
 def notify(msg, topic=None):
     log("NOTIFY: " + msg)
     topic = topic or os.environ.get("NTFY_TOPIC", "").strip()
@@ -763,7 +788,10 @@ def main():
                     return 0
                 if sum(counts.values()) >= 2:
                     notify(f"ℹ️ כבר יש לך 2 הזמנות בשבוע של {day_txt} (המגבלה של הספרייה), דילגתי.")
+                    record(target, start, end, status="skipped", note="כבר 2 הזמנות באותו שבוע")
                     return 0
+            if not dry:
+                record(target, start, end, status="pending", note="מחכה לפתיחה")
 
             # 0) "all good" notice ~15 minutes before the slot opens
             if not dry:
@@ -780,17 +808,21 @@ def main():
                     break
                 if res == "limit":
                     notify(f"❌ המערכת סירבה בגלל מגבלה: {info}")
+                    record(target, start, end, status="failed", note="מגבלה של הספרייה")
                     return 1
             if dry:
                 notify(f"🧪 בדיקה (DRY_RUN) עברה: התחברתי, קראתי את הלוח, והייתי מזמין {day_txt} {start}:00-{end}:00.")
                 return 0
             if not ref:
                 notify(f"❌ נתפס לפני: אין חדר פנוי ל{day_txt} {start}:00-{start+1}:00.")
+                record(target, start, end, status="failed", note="כל החדרים תפוסים")
                 return 0
             log(f"booked {room} ref {ref}")
             got, ok = verify(page, ref, start + 1)
             if got is None:
                 notify(f"⚠️ ההזמנה {ref} נשמרה, אבל לא הצלחתי לקרוא אותה בחזרה מהספרייה לבדיקה. כדאי להציץ באתר.")
+            record(target, start, end, start, got or start + 1, room, ref,
+                   "booked" if (got or start + 1) >= end else "partial", "מאריך כל שעה" if end > start + 1 else None)
             if FRIEND:
                 notify(f"הבוט של שחר דואג לך, שמרתי {room} ל{day_txt} {start}:00-{start+1}:00 (אסמכתא {ref}). אאריך כל שעה עד {end}:00.")
             else:
@@ -838,6 +870,8 @@ def main():
                 log(f"check: final end differs ({got} vs {booked_end}) - reporting the library's value")
                 booked_end = got
             checked = " ✔️ נבדק מול אתר הספרייה." if got is not None else " (לא הצלחתי לבדוק מול אתר הספרייה, כדאי להציץ.)"
+            record(target, start, end, start, booked_end, room, ref, "booked" if booked_end >= end else "partial",
+                   None if booked_end >= end else "השעות האחרונות נתפסו" if got is not None else "לא נבדק מול הספרייה")
 
             if FRIEND:
                 notify(f"איזה מזל שיש את הבוט של שחר המלך! החדר {room} שמור ל{day_txt} לשעות {start}:00-{booked_end}:00 (אסמכתא {ref}). להגיע תוך 20 דקות מתחילת ההזמנה.{checked}")
@@ -897,6 +931,8 @@ def delete_reservation(page, ref):
     gone = got is None
     msg = f"🗑 מחקתי את ההזמנה {ref}." if gone else f"⚠️ ניסיתי למחוק את {ref} אבל היא עדיין באתר (עד {got}:00)."
     notify(msg, os.environ.get("OWNER_NTFY", "").strip() or None)
+    if gone:
+        _rpc("bot_update_ref", {"p_ref": ref, "p_got_end": None, "p_room": None, "p_deleted": True})
     return 0 if gone else 1
 
 
@@ -979,6 +1015,7 @@ def extend_only():
                     notify(f"⚠️ לא הצלחתי להאריך את {ref} עד {h}:00 ({info}).")
                     return 1
                 notify(f"✅ הארכתי את ההזמנה {ref} עד {h}:00. ✔️ נבדק מול אתר הספרייה.")
+                _rpc("bot_update_ref", {"p_ref": ref, "p_got_end": h, "p_room": None, "p_deleted": False})
             return 0
         except Exception as e:
             notify(f"❌ הבוט נתקע בהארכה: {e}")

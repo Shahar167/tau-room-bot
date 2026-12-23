@@ -61,6 +61,7 @@ def bot_keys():
     from cryptography.hazmat.primitives.asymmetric import ec
     m = master.encode()
     token = hmac.new(m, b"tau-room-bot/token", hashlib.sha256).hexdigest()
+    print(f"::add-mask::{token}", flush=True)   # never show it in the log
     d = int.from_bytes(hmac.new(m, b"tau-room-bot/ecdh", hashlib.sha256).digest(), "big") % (P256_N - 1) + 1
     priv = ec.derive_private_key(d, ec.SECP256R1())
     nums = priv.public_key().public_numbers()
@@ -197,6 +198,9 @@ def notify(topic, msg):
 def start(person):
     env = dict(os.environ)
     env.pop("BOT_KEY", None)
+    keys = bot_keys()
+    env["BOT_TOKEN"] = keys[0] if keys else ""          # lets book.py fill the site's bookings table
+    env["BOT_PERSON"] = person["key"]
     env["CONFIG_JSON"] = json.dumps(person["cfg"], default=str)   # the owner's hours may come from the owner page
     if person["key"] != "owner":
         env.update({"TAU_EMAIL": person["email"], "TAU_PASSWORD": person["password"],
@@ -263,12 +267,16 @@ def run():
                 return 1
             env = dict(os.environ)
             env.pop("BOT_KEY", None)
+            env.update({"BOT_TOKEN": bot_keys()[0], "BOT_PERSON": friend["key"]})
             env.update({"TAU_EMAIL": friend["email"], "TAU_PASSWORD": friend["password"],
                         "NTFY_TOPIC": friend["topic"], "CONFIG_JSON": json.dumps(friend["cfg"], default=str),
                         "BOT_STYLE": "friend", "OWNER_NTFY": os.environ.get("NTFY_TOPIC", "")})
             log(f"manual run for {friend['name']}")
             return subprocess.call([sys.executable, os.path.join(HERE, "book.py")], env=env)
-        return subprocess.call([sys.executable, os.path.join(HERE, "book.py")])
+        keys = bot_keys()
+        env = dict(os.environ, BOT_TOKEN=keys[0] if keys else "", BOT_PERSON="owner")
+        env.pop("BOT_KEY", None)
+        return subprocess.call([sys.executable, os.path.join(HERE, "book.py")], env=env)
     began = dt.datetime.now(IL)
     budget_end = began + dt.timedelta(minutes=BUDGET_MIN)
     running, done, codes, days = {}, set(), [], {}
