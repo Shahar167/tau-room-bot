@@ -958,6 +958,8 @@ def extend_only():
                 notify(f"🔎 בדיקה: ההזמנה {ref} מסתיימת באתר הספרייה ב-{got}:00." if got is not None
                        else f"🔎 בדיקה: לא הצלחתי לקרוא את ההזמנה {ref}.",
                        os.environ.get("OWNER_NTFY", "").strip() or None)   # a check goes to the owner only
+                if got is not None:      # keep the site's table in line with what the library holds
+                    _rpc("bot_update_ref", {"p_ref": ref, "p_got_end": got, "p_room": None, "p_deleted": False})
                 return 0 if got is not None else 1
             finally:
                 browser.close()
