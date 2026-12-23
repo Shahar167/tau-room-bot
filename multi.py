@@ -207,6 +207,35 @@ def start(person):
     return subprocess.Popen([sys.executable, os.path.join(HERE, "book.py")], env=env)
 
 
+# ---------------------------------------------------------------- one run per person and day
+def _claims_on():
+    # test runs (DRY_RUN, a forced weekday) never take or block the real day's claim
+    return not (os.environ.get("DRY_RUN") == "1" or os.environ.get("FORCE_WEEKDAY", "").strip())
+
+
+def claim_day(key, day):
+    """True if this run may book `day` for `key`. 21.12 two runs booked Yoav twice at once, which
+    used up his weekly limit; and a person skipped for the limit got the same notice every hour."""
+    keys = bot_keys()
+    if not keys or not _claims_on():
+        return True
+    try:
+        return bool(rpc("bot_claim_day", {"p_token": keys[0], "p_person": key, "p_day": day}))
+    except Exception as e:
+        log(f"claim check failed ({e}) - going ahead")
+        return True
+
+
+def finish_day(key, day, status):
+    keys = bot_keys()
+    if not keys or not day or not _claims_on():
+        return
+    try:
+        rpc("bot_finish_day", {"p_token": keys[0], "p_person": key, "p_day": day, "p_status": status})
+    except Exception as e:
+        log(f"could not record the result ({e})")
+
+
 # ---------------------------------------------------------------- entry points
 def check():
     now = dt.datetime.now(IL)
@@ -229,7 +258,7 @@ def run():
         return subprocess.call([sys.executable, os.path.join(HERE, "book.py")])
     began = dt.datetime.now(IL)
     budget_end = began + dt.timedelta(minutes=BUDGET_MIN)
-    running, done, codes = {}, set(), []
+    running, done, codes, days = {}, set(), [], {}
     people, loaded_at = [], None
     while True:
         now = dt.datetime.now(IL)
@@ -244,10 +273,17 @@ def run():
                 notify(p["topic"], "❌ לא הצלחתי לפענח את הסיסמה שלך. תירשם שוב באתר עם הסיסמה של אתר הספרייה.")
                 done.add(p["key"])
                 continue
+            day = (now.date() + advance(p["cfg"])).isoformat()
+            if not claim_day(p["key"], day):
+                log(f"{p['name']}: another run already books {day} - skipping")
+                done.add(p["key"])
+                continue
             running[p["key"]] = start(p)
+            days[p["key"]] = day
         for k, proc in list(running.items()):
             if proc.poll() is not None:
                 codes.append(proc.returncode)
+                finish_day(k, days.get(k), "done" if proc.returncode == 0 else "failed")
                 done.add(k)
                 del running[k]
         if not running:
