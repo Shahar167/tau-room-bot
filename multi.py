@@ -254,7 +254,20 @@ def check():
 
 def run():
     if os.environ.get("EXTEND_REF", "").strip() or os.environ.get("TEST_BURST", "").strip() == "1":
-        # manual runs for the owner only: "extend this reservation" or the speed test
+        # manual runs: "extend / check this reservation" or the speed test; owner unless ONLY names a friend
+        only = os.environ.get("ONLY", "").strip().lower()
+        if os.environ.get("EXTEND_REF", "").strip() and only and only not in ("owner", "all"):
+            friend = next((p for p in load_members() if p["key"].lower() == only), None)
+            if not friend or friend.get("error"):
+                log("manual run: that friend was not found or their password could not be read")
+                return 1
+            env = dict(os.environ)
+            env.pop("BOT_KEY", None)
+            env.update({"TAU_EMAIL": friend["email"], "TAU_PASSWORD": friend["password"],
+                        "NTFY_TOPIC": friend["topic"], "CONFIG_JSON": json.dumps(friend["cfg"], default=str),
+                        "BOT_STYLE": "friend", "OWNER_NTFY": os.environ.get("NTFY_TOPIC", "")})
+            log(f"manual run for {friend['name']}")
+            return subprocess.call([sys.executable, os.path.join(HERE, "book.py")], env=env)
         return subprocess.call([sys.executable, os.path.join(HERE, "book.py")])
     began = dt.datetime.now(IL)
     budget_end = began + dt.timedelta(minutes=BUDGET_MIN)

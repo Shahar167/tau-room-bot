@@ -878,7 +878,8 @@ def extend_only():
                 login(page)
                 got = read_end(page, ref)
                 notify(f"🔎 בדיקה: ההזמנה {ref} מסתיימת באתר הספרייה ב-{got}:00." if got is not None
-                       else f"🔎 בדיקה: לא הצלחתי לקרוא את ההזמנה {ref}.")
+                       else f"🔎 בדיקה: לא הצלחתי לקרוא את ההזמנה {ref}.",
+                       os.environ.get("OWNER_NTFY", "").strip() or None)   # a check goes to the owner only
                 return 0 if got is not None else 1
             finally:
                 browser.close()
