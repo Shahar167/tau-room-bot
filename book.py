@@ -477,6 +477,9 @@ def fast_submit(page, label, open_at, window_s=45, want_end=None):
         log(f"fast path: unexpected answer {str(j)[:200]} - falling back")
         return None
     log(f"fast path: recorded {resp.request.url}")
+    LAST_REQUEST.update(url=resp.request.url, body=resp.request.post_data or "",   # for move_room, also on 'taken'
+                        headers={k: v for k, v in resp.request.headers.items()
+                                 if k.lower() not in SKIP_HEADERS and not k.startswith(":")})
     try:  # structure only (keys and room/time fields), never personal values
         body = json.loads(resp.request.post_data or "{}")
         log("fast path: body keys " + ", ".join(sorted(body.keys())))
