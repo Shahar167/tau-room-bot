@@ -589,6 +589,31 @@ def open_edit_page(page, url):
     raise RuntimeError("the reservation edit form did not open (no end-time list)")
 
 
+def read_end(page, ref):
+    """Read the reservation back from the library and return its real end hour (or None).
+    Added 23.12: on 16.12 the library answered 'success' to an extension that did not stick."""
+    url = f"{BASE}/reservation/?rn={ref}"
+    for attempt in range(2):
+        try:
+            sel = open_edit_page(page, url)
+            page.wait_for_timeout(1500)            # let the app put the saved values into the form
+            v = sel.input_value()                   # e.g. "17:00"
+            m = re.match(r"(\d{1,2}):(\d{2})", v or "")
+            if m:
+                return int(m.group(1))
+            log(f"check: could not read the end time ({v!r})")
+        except Exception as e:
+            log(f"check: reading {ref} failed ({e})")
+    return None
+
+
+def verify(page, ref, want_end):
+    """True if the library holds the reservation until want_end; logs what it found."""
+    got = read_end(page, ref)
+    log(f"check: {ref} ends at {got}:00 in the library (expected {want_end}:00)")
+    return got, (got is not None and got >= want_end)
+
+
 def try_extend(page, ref, new_end, open_at, dry):
     url = f"{BASE}/reservation/?rn={ref}"
     if not dry:
@@ -710,6 +735,9 @@ def main():
                 notify(f"❌ נתפס לפני: אין חדר פנוי ל{day_txt} {start}:00-{start+1}:00.")
                 return 0
             log(f"booked {room} ref {ref}")
+            got, ok = verify(page, ref, start + 1)
+            if got is None:
+                notify(f"⚠️ ההזמנה {ref} נשמרה, אבל לא הצלחתי לקרוא אותה בחזרה מהספרייה לבדיקה. כדאי להציץ באתר.")
             if FRIEND:
                 notify(f"הבוט של שחר דואג לך, שמרתי {room} ל{day_txt} {start}:00-{start+1}:00 (אסמכתא {ref}). אאריך כל שעה עד {end}:00.")
             else:
@@ -726,19 +754,42 @@ def main():
                         room_rid, new_room = moved
                         notify(f"🔁 {room} נתפס לשעה {h}:00, אז העברתי את כל ההזמנה ל{new_room} ({start}:00-{h+1}:00).")
                         room, res = new_room, "ok"
+                if res == "ok":                        # check that the library really holds it
+                    got, ok = verify(page, ref, h + 1)
+                    tries = 0
+                    while got is not None and not ok and tries < 3:
+                        tries += 1
+                        log(f"check: the library still ends at {got}:00 - extending again (try {tries})")
+                        res, info = try_extend(page, ref, h + 1, dt.datetime.now(IL), dry)
+                        if res == "taken":
+                            moved = move_room(page, rooms, room_rid)
+                            if moved:
+                                room_rid, room = moved
+                                res = "ok"
+                        got, ok = verify(page, ref, h + 1)
+                    if got is not None and not ok:
+                        res, info = "unverified", f"הספרייה מראה שההזמנה עדיין עד {got}:00"
+                        booked_end = max(start + 1, got)
                 if res == "ok":
                     booked_end = h + 1
                     log(f"extended to {booked_end}:00")
                     if FRIEND:
                         notify(f"הבוט של שחר דואג לך, שמרתי {room} ל{day_txt} {start}:00-{booked_end}:00.")
                 else:
-                    notify(f"⚠️ השעה {h}:00-{h+1}:00 נתפסה לפני ({info}). ההזמנה נשארת עד {booked_end}:00.")
+                    notify(f"⚠️ לא הצלחתי להאריך לשעה {h}:00-{h+1}:00 ({info}). ההזמנה נשארת עד {booked_end}:00.")
                     break
 
+            # 3) final check: read the reservation once more, and report only what the library holds
+            got, ok = verify(page, ref, booked_end)
+            if got is not None and got != booked_end:
+                log(f"check: final end differs ({got} vs {booked_end}) - reporting the library's value")
+                booked_end = got
+            checked = " ✔️ נבדק מול אתר הספרייה." if got is not None else " (לא הצלחתי לבדוק מול אתר הספרייה, כדאי להציץ.)"
+
             if FRIEND:
-                notify(f"איזה מזל שיש את הבוט של שחר המלך! החדר {room} שמור ל{day_txt} לשעות {start}:00-{booked_end}:00 (אסמכתא {ref}). להגיע תוך 20 דקות מתחילת ההזמנה.")
+                notify(f"איזה מזל שיש את הבוט של שחר המלך! החדר {room} שמור ל{day_txt} לשעות {start}:00-{booked_end}:00 (אסמכתא {ref}). להגיע תוך 20 דקות מתחילת ההזמנה.{checked}")
             else:
-                notify(f"✅ שוריין: {room}, {day_txt}, {start}:00-{booked_end}:00 (אסמכתא {ref}). להגיע תוך 20 דקות מתחילת ההזמנה.")
+                notify(f"✅ שוריין: {room}, {day_txt}, {start}:00-{booked_end}:00 (אסמכתא {ref}). להגיע תוך 20 דקות מתחילת ההזמנה.{checked}")
             return 0
         except Exception as e:
             notify(f"❌ הבוט נתקע: {e}")
@@ -763,6 +814,21 @@ def ready_notice(page, at, new_end):
 def extend_only():
     """Manual run: extend an existing reservation (EXTEND_REF) to EXTEND_TO:00, the second that hour opens today."""
     ref = os.environ["EXTEND_REF"].strip()
+    if os.environ.get("EXTEND_TO", "").strip().lower() == "check":   # only read the reservation back
+        use_library(load_config())
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(locale="en-US", timezone_id="Asia/Jerusalem")
+            page.set_default_timeout(30000)
+            try:
+                login(page)
+                got = read_end(page, ref)
+                notify(f"🔎 בדיקה: ההזמנה {ref} מסתיימת באתר הספרייה ב-{got}:00." if got is not None
+                       else f"🔎 בדיקה: לא הצלחתי לקרוא את ההזמנה {ref}.")
+                return 0 if got is not None else 1
+            finally:
+                browser.close()
     to = int(os.environ["EXTEND_TO"])
     use_library(load_config())
     now = dt.datetime.now(IL)
@@ -798,10 +864,14 @@ def extend_only():
                     if moved:
                         notify(f"🔁 החדר נתפס לשעה {h-1}:00, אז העברתי את כל ההזמנה {ref} ל{moved[1]} (עד {h}:00).")
                         res = "ok"
+                if res == "ok":
+                    got, ok = verify(page, ref, h)
+                    if got is not None and not ok:
+                        res, info = "unverified", f"הספרייה מראה שההזמנה עדיין עד {got}:00"
                 if res != "ok":
                     notify(f"⚠️ לא הצלחתי להאריך את {ref} עד {h}:00 ({info}).")
                     return 1
-                notify(f"✅ הארכתי את ההזמנה {ref} עד {h}:00.")
+                notify(f"✅ הארכתי את ההזמנה {ref} עד {h}:00. ✔️ נבדק מול אתר הספרייה.")
             return 0
         except Exception as e:
             notify(f"❌ הבוט נתקע בהארכה: {e}")

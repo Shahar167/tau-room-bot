@@ -17,7 +17,7 @@ on:
         description: "Only extend this existing reservation (reference number). Empty = normal run"
         default: ""
       extend_to:
-        description: "With extend_ref: new end hour, e.g. 14"
+        description: "With extend_ref: new end hour, e.g. 14, or check (only read it back)"
         default: ""
       only:
         description: "Only this person: owner, or a friend's email. Empty = everyone"
