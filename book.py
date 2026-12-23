@@ -993,6 +993,13 @@ def extend_only():
                 res, info = try_extend(page, ref, to, at, dry)
                 notify(f"🧪 בדיקה עברה: התחברתי ופתחתי את טופס העריכה של {ref}, ורשימת שעת הסיום נמצאה.")
                 return 0
+            cur = read_end(page, ref)              # go one hour at a time from where it really ends
+            if cur is not None:
+                steps = list(range(cur + 1, to + 1))
+                log(f"{ref} ends at {cur}:00 now; extending through {steps}")
+                if not steps:
+                    notify(f"ℹ️ ההזמנה {ref} כבר עד {cur}:00.", os.environ.get("OWNER_NTFY", "").strip() or None)
+                    return 0
             for h in steps:
                 at = max(dt.datetime.combine(now.date(), dt.time(h, 0, 0), IL), dt.datetime.now(IL))
                 if at > dt.datetime.now(IL) + dt.timedelta(minutes=16):
