@@ -125,6 +125,8 @@ def record(day, req_start, req_end, got_start=None, got_end=None, room=None, ref
 
 def notify(msg, topic=None):
     log("NOTIFY: " + msg)
+    if not topic and FRIEND and os.environ.get("EXTEND_REF", "").strip():
+        topic = os.environ.get("OWNER_NTFY", "").strip() or None   # manual runs for a friend report to the owner only
     topic = topic or os.environ.get("NTFY_TOPIC", "").strip()
     if topic:
         try:
@@ -829,21 +831,28 @@ def main():
                 notify(f"⚠️ ההזמנה {ref} נשמרה, אבל לא הצלחתי לקרוא אותה בחזרה מהספרייה לבדיקה. כדאי להציץ באתר.")
             record(target, start, end, start, got or start + 1, room, ref,
                    "booked" if (got or start + 1) >= end else "partial", "מאריך כל שעה" if end > start + 1 else None)
-            if FRIEND:
-                notify(f"הבוט של שחר דואג לך, שמרתי {room} ל{day_txt} {start}:00-{start+1}:00 (אסמכתא {ref}). אאריך כל שעה עד {end}:00.")
+            if FRIEND:   # 24.12 friends got too many messages: now at most 3 (ready, first hour, final)
+                if end > start + 1:
+                    notify(f"הבוט של שחר דואג לך, שמרתי {room} ל{day_txt} {start}:00-{start+1}:00. "
+                           f"אאריך עד {end}:00 ואשלח הודעה אחת בסוף.")
             else:
                 notify(f"✅ שמרתי {room} ל{day_txt} {start}:00-{start+1}:00 (אסמכתא {ref}). עכשיו אאריך כל שעה עד {end}:00.")
             booked_end = start + 1
 
             # 2) extend hour by hour
+            moved_note = ""
             for i, h in enumerate(range(start + 1, end), start=1):
-                ready_notice(page, opens[i], h + 1)
+                if not FRIEND:
+                    ready_notice(page, opens[i], h + 1)
                 res, info = try_extend(page, ref, h + 1, opens[i], dry)
                 if res == "taken":
                     moved = move_room(page, rooms, room_rid)
                     if moved:
                         room_rid, new_room = moved
-                        notify(f"🔁 {room} נתפס לשעה {h}:00, אז העברתי את כל ההזמנה ל{new_room} ({start}:00-{h+1}:00).")
+                        if FRIEND:
+                            moved_note = f" (החדר הקודם נתפס, אז העברתי את ההזמנה לחדר הזה)"
+                        else:
+                            notify(f"🔁 {room} נתפס לשעה {h}:00, אז העברתי את כל ההזמנה ל{new_room} ({start}:00-{h+1}:00).")
                         room, res = new_room, "ok"
                 if res == "ok":                        # check that the library really holds it
                     got, ok = verify(page, ref, h + 1)
@@ -864,10 +873,12 @@ def main():
                 if res == "ok":
                     booked_end = h + 1
                     log(f"extended to {booked_end}:00")
-                    if FRIEND:
-                        notify(f"הבוט של שחר דואג לך, שמרתי {room} ל{day_txt} {start}:00-{booked_end}:00.")
                 else:
-                    notify(f"⚠️ לא הצלחתי להאריך לשעה {h}:00-{h+1}:00 ({info}). ההזמנה נשארת עד {booked_end}:00.")
+                    if FRIEND:
+                        moved_note += f" השעה {h}:00-{h+1}:00 כבר הייתה תפוסה בכל החדרים, אז ההזמנה עד {booked_end}:00."
+                        log(f"extension to {h+1} failed: {info}")
+                    else:
+                        notify(f"⚠️ לא הצלחתי להאריך לשעה {h}:00-{h+1}:00 ({info}). ההזמנה נשארת עד {booked_end}:00.")
                     break
 
             # 3) final check: read the reservation once more, and report only what the library holds
@@ -880,7 +891,7 @@ def main():
                    None if booked_end >= end else "השעות האחרונות נתפסו" if got is not None else "לא נבדק מול הספרייה")
 
             if FRIEND:
-                notify(f"איזה מזל שיש את הבוט של שחר המלך! החדר {room} שמור ל{day_txt} לשעות {start}:00-{booked_end}:00 (אסמכתא {ref}). להגיע תוך 20 דקות מתחילת ההזמנה.{checked}")
+                notify(f"איזה מזל שיש את הבוט של שחר המלך! החדר {room} שמור ל{day_txt} לשעות {start}:00-{booked_end}:00 (אסמכתא {ref}).{moved_note} להגיע תוך 20 דקות מתחילת ההזמנה.{checked}")
             else:
                 notify(f"✅ שוריין: {room}, {day_txt}, {start}:00-{booked_end}:00 (אסמכתא {ref}). להגיע תוך 20 דקות מתחילת ההזמנה.{checked}")
             return 0
