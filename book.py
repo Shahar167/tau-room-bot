@@ -316,7 +316,10 @@ def click_button(page, label):
 SKIP_HEADERS = {"cookie", "content-length", "host", "origin", "referer", "user-agent", "connection",
                 "accept-encoding", "priority"}
 BURST_JS = r"""
-async ([url, headers, body, startMs, endMs, stepMs]) => {
+async ([url, headers, body, startMs, endMs, stepMs, maxInFlight]) => {
+  // maxInFlight: for an Update every request that lands after the opening succeeds and the library
+  // emails the person each time (24.12: ~20 "Reservation updated" mails) - so keep only a few in the air.
+  maxInFlight = maxInFlight || 1000;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const kind = j => {
     const t = JSON.stringify((j && (j.errors || j.raw || j.err)) || '').toLowerCase();
@@ -326,24 +329,27 @@ async ([url, headers, body, startMs, endMs, stepMs]) => {
     return 'retry';
   };
   while (Date.now() < startMs) await sleep(Math.min(25, startMs - Date.now()));
-  let result = null, last = null, stop = null, n = 0, firstOkAt = null;
+  let result = null, last = null, stop = null, n = 0, firstOkAt = null, oks = 0, active = 0;
   const inflight = [];
   while (!result && !stop && Date.now() < endMs) {
-    n++;
+    while (active >= maxInFlight && !result && !stop) await sleep(5);
+    if (result || stop) break;
+    n++; active++;
     const sent = Date.now();
     inflight.push(fetch(url, {method: 'POST', headers, body, credentials: 'include'})
       .then(r => r.text())
       .then(t => {
         let j; try { j = JSON.parse(t); } catch (e) { j = {raw: t.slice(0, 300)}; }
         for (const k of ['data', 'response']) if (j && j[k] && typeof j[k] === 'object' && 'success' in j[k]) j = j[k];
-        if (j && j.success) { if (!result) { result = j; firstOkAt = sent; } }
+        if (j && j.success) { oks++; if (!result) { result = j; firstOkAt = sent; } }
         else { last = j; const k = kind(j); if (k !== 'retry' && !result) stop = k; }
       })
-      .catch(e => { last = {err: String(e)}; }));
+      .catch(e => { last = {err: String(e)}; })
+      .finally(() => { active--; }));
     await sleep(stepMs);
   }
   await Promise.allSettled(inflight);
-  return {result, last, stop, n, firstOkAt};
+  return {result, last, stop, n, firstOkAt, oks};
 }
 """
 
@@ -354,7 +360,7 @@ LAST_REQUEST = {}   # the last save request recorded by fast_submit (for moving 
 def send_once(page, url, headers, body):
     """Send one save request from the page; returns the unwrapped JSON answer (or {})."""
     now = time.time() * 1000
-    r = page.evaluate(BURST_JS, [url, headers, body, now, now + 500, 5000])
+    r = page.evaluate(BURST_JS, [url, headers, body, now, now + 500, 5000, 1])
     return r.get("result") or r.get("last") or {}
 
 
@@ -537,9 +543,9 @@ def fast_submit(page, label, open_at, window_s=45, want_end=None):
         headers = {k: v for k, v in req.headers.items() if k.lower() not in SKIP_HEADERS and not k.startswith(":")}
         LAST_REQUEST.update(url=req.url, headers=headers, body=body_out)
         r = page.evaluate(BURST_JS, [req.url, headers, body_out,
-                                     max(time.time(), t_open - 1.0) * 1000, (max(time.time(), t_open) + window_s) * 1000, 40])
+                                     max(time.time(), t_open - 1.0) * 1000, (max(time.time(), t_open) + window_s) * 1000, 40, 2])
         if r.get("result"):
-            log(f"fast path: corrected request accepted after {r['n']} tries")
+            log(f"fast path: corrected request accepted after {r['n']} tries ({r.get('oks')} accepted = mails to the person)")
             return "ok", str(r["result"].get("referenceNumber") or "")
         errs = (r.get("last") or {})
         text = short(json.dumps(errs.get("errors") or errs, ensure_ascii=False))
@@ -561,11 +567,13 @@ def fast_submit(page, label, open_at, window_s=45, want_end=None):
     req = resp.request
     headers = {k: v for k, v in req.headers.items() if k.lower() not in SKIP_HEADERS and not k.startswith(":")}
     LAST_REQUEST.update(url=req.url, headers=headers, body=req.post_data or "")
+    in_air = 2 if label == "Update" else 1000      # a Create can't succeed twice (conflict); an Update can
     r = page.evaluate(BURST_JS, [req.url, headers, req.post_data,
-                                 (t_open - 1.0) * 1000, (t_open + window_s) * 1000, 40])
+                                 (t_open - 1.0) * 1000, (t_open + window_s) * 1000, 40, in_air])
     if r.get("result"):
         late = (r["firstOkAt"] / 1000 - t_open) if r.get("firstOkAt") else 0
-        log(f"fast path: booked after {r['n']} tries, request sent {late:+.3f}s from the opening")
+        log(f"fast path: booked after {r['n']} tries, request sent {late:+.3f}s from the opening, "
+            f"{r.get('oks')} accepted")
         return "ok", str(r["result"].get("referenceNumber") or "")
     errs = (r.get("last") or {})
     text = short(json.dumps(errs.get("errors") or errs, ensure_ascii=False))
